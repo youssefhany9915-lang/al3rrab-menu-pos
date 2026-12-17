@@ -1,0 +1,13 @@
+name = "al3rrab-pos"
+main = "worker.ts"
+compatibility_date = "2025-01-01"
+workers_dev = true
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+[[d1_databases]]
+binding = "DB"
+database_name = "al3rrab-pos"
+database_id = "REPLACE_WITH_D1_ID"
+migrations_dir = "migrations"

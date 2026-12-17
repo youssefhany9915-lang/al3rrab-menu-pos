@@ -590,6 +590,8 @@ function renderCart(){
   cSheet.innerHTML = '<div class="grab"></div><div class="sheet-bd">' +
     '<h3>طلبك</h3><div class="en-name">YOUR ORDER</div>' + rows +
     '<div class="cart-total"><span>الإجمالي · Total</span><span>' + arNum(cartTotal()) + ' جنيه</span></div>' +
+     '<input id="custName" placeholder="الاسم" style="width:100%;padding:12px;border-radius:12px;margin:8px 0">' +
+    '<button class="order-btn" id="sendBtn">إرسال الطلب · Send Order</button>' +
     '<button class="order-btn" id="keepBtn">واصِل تصفّح القائمة</button>' +
     '<button class="ghost-btn" id="clearBtn">مسح الطلب بالكامل</button></div>';
   cSheet.querySelectorAll('[data-inc]').forEach(function(b){ b.addEventListener('click', function(){ cart[+b.dataset.inc].qty++; updateCartBar(); renderCart(); }); });
@@ -692,5 +694,15 @@ function toast(msg){
 /* esc closes sheets */
 document.addEventListener('keydown', function(e){ if(e.key === 'Escape') closeSheets(); });
 </script>
-</body>
+<script src="config.js"></script><script>
+document.addEventListener('click',async function(e){if(e.target.id!=='sendBtn')return;e.target.disabled=true;e.target.textContent='جارٍ الإرسال…';
+try{var base=(window.AL3RRAB_POS_URL||'').replace(/\/$/,'');if(!base)throw new Error('رابط الكاشير غير مضبوط في config.js');
+var gm=await (await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'getMenu',args:{}})})).json();
+var byEn={};gm.items.forEach(function(i){byEn[i.nameEn.toLowerCase()]=i.id});
+var lines=cart.map(function(c){var id=byEn[(c.item.en||'').toLowerCase()];if(!id)throw new Error('صنف غير موجود في الكاشير: '+c.item.ar);return{menuItemId:id,qty:c.qty}});
+var r=await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'createOrder',args:{lines:lines,orderType:'takeaway',paymentMethod:'cash',source:'self',customerName:(document.getElementById('custName')||{}).value||''}})});
+var j=await r.json();if(!r.ok)throw new Error(j.error||'تعذر إرسال الطلب');
+alert('تم استلام طلبك! رقم الاستلام: '+j.order.number);cart=[];updateCartBar();closeSheets();
+}catch(err){alert(err.message)}e.target.disabled=false;e.target.textContent='إرسال الطلب · Send Order';});
+</script></body>
 </html>

@@ -698,11 +698,11 @@ document.addEventListener('keydown', function(e){ if(e.key === 'Escape') closeSh
 document.addEventListener('click',async function(e){if(e.target.id!=='sendBtn')return;e.target.disabled=true;e.target.textContent='جارٍ الإرسال…';
 try{var base=(window.AL3RRAB_POS_URL||'').replace(/\/$/,'');if(!base)throw new Error('رابط الكاشير غير مضبوط في config.js');
 var gm=await (await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'getMenu',args:{}})})).json();
-var byEn={};gm.items.forEach(function(i){byEn[i.nameEn.toLowerCase()]=i.id});
+var byEn={};gm.items.forEach(function(i){byEn[i.nameEn.toLowerCase()]=i.id});byEn['espresso martini (0.0)']=byEn['espresso martini'];
 var lines=cart.map(function(c){var id=byEn[(c.item.en||'').toLowerCase()];if(!id)throw new Error('صنف غير موجود في الكاشير: '+c.item.ar);return{menuItemId:id,qty:c.qty}});
 var r=await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'createOrder',args:{lines:lines,orderType:'takeaway',paymentMethod:'cash',source:'self',customerName:(document.getElementById('custName')||{}).value||''}})});
 var j=await r.json();if(!r.ok)throw new Error(j.error||'تعذر إرسال الطلب');
-alert('تم استلام طلبك! رقم الاستلام: '+j.order.number);cart=[];updateCartBar();closeSheets();
-}catch(err){alert(err.message)}e.target.disabled=false;e.target.textContent='إرسال الطلب · Send Order';});
+toast('تم استلام طلبك بنجاح ✓ رقم الاستلام: '+j.order.number);cart=[];updateCartBar();closeSheets();
+}catch(err){toast('تعذّر إرسال الطلب، حاول مرة أخرى أو اطلب من الكاونتر')}e.target.disabled=false;e.target.textContent='إرسال الطلب · Send Order';});
 </script></body>
 </html>

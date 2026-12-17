@@ -9,5 +9,5 @@ not_found_handling = "single-page-application"
 [[d1_databases]]
 binding = "DB"
 database_name = "al3rrab-pos"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "d60d37c1-228c-4d7d-bb8f-fe30c7f78941"
 migrations_dir = "migrations"

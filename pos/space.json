@@ -1,0 +1,8 @@
+{
+  "description": "Integrated cashier POS with drawer cash reconciliation, inventory raw materials, shortage alerts and sales reports for AL3RRAB coffee.",
+  "entry": "client/dist/index.html",
+  "name": "نظام كاشير العرّاب المتكامل",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "nzm-kshyr-l-rwb-lmtkml"
+}

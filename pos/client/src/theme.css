@@ -1,0 +1,105 @@
+/* Fonts load non-blocking from index.html so a slow/blocked font fetch
+   can never hold up first paint (the till must open instantly). */
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+
+  /* One plain, very clear Arabic font everywhere — no serif, no display faces. */
+  --font-body: "Cairo", system-ui, sans-serif;
+  --font-display: "Cairo", system-ui, sans-serif;
+  --font-latin: "Cairo", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  /* Light POS look, like the cafe's own till: white screen, soft grey
+     panels, one strong green for the main action, colored category tiles. */
+  --bg: #f2f4f1;
+  --bg-deep: #e7ebe6;
+  --surface: #ffffff;
+  --surface-2: #eef3ec;
+  --text: #1d2620;
+  --dim: #5d6f63;
+  --border: #d5dcd3;
+  --accent: #1e7a46;
+  --on-accent: #ffffff;
+  --danger: #cf3f30;
+  --good: #1e7a46;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+body {
+  font-family: var(--font-body);
+  background: var(--bg);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+.font-latin {
+  font-family: var(--font-latin);
+}
+
+/* Numbers in money/qty contexts: tabular Latin digits read best on a till. */
+.num {
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: embed;
+}
+
+/* Thin scrollbar for the item rails. */
+.nice-scroll::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+.nice-scroll::-webkit-scrollbar-thumb {
+  background: #c3cec0;
+  border-radius: 3px;
+}
+
+/* Print: only the receipt leaves the page. */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #receipt-print,
+  #receipt-print * {
+    visibility: visible;
+  }
+  #receipt-print {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+  }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+  input, select, textarea {
+    font-family: var(--font-body);
+  }
+}

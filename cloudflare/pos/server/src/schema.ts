@@ -183,12 +183,12 @@ export const payrollAdjustments = sqliteTable("payroll_adjustments", {
 });
 
 // Staff login accounts: each person has their own numeric PIN code and a
-// role (manager / cashier / barista) that decides what they can open.
+// role (manager / cashier-barista) that decides what they can open.
 export const staffAccounts = sqliteTable("staff_accounts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
   pin: text("pin").notNull().unique(),
-  role: text("role", { enum: ["manager", "cashier", "barista"] })
+  role: text("role", { enum: ["manager", "cashier"] })
     .notNull()
     .default("cashier"),
   active: integer("active").notNull().default(1),

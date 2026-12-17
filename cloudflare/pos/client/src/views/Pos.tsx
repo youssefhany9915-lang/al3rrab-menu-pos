@@ -34,7 +34,7 @@ export function Pos({
   cashier: string;
   mode: PosMode;
   setMode: (m: PosMode) => void;
-  /** When set (e.g. barista), only these screens show — no till. */
+  /** When set, only these screens show. */
   allowedModes?: PosMode[];
 }) {
   const queryClient = useQueryClient();

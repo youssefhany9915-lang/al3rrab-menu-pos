@@ -38,12 +38,11 @@ export function categoryTile(key: string): { bg: string; fg: string } {
   return CATEGORY_TILES[key] ?? { bg: "#5d6f63", fg: "#ffffff" };
 }
 
-export type StaffRole = "manager" | "cashier" | "barista";
+export type StaffRole = "manager" | "cashier";
 
 export const ROLE_LABELS: Record<StaffRole, string> = {
   manager: "مدير",
-  cashier: "كاشير",
-  barista: "باريستا",
+  cashier: "كاشير / باريستا",
 };
 
 export const PAYMENT_LABELS: Record<string, string> = {

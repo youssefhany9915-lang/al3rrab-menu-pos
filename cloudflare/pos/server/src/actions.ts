@@ -2055,7 +2055,7 @@ export const Actions = {
     response: z.object({
       id: z.number(),
       name: z.string(),
-      role: z.enum(["manager", "cashier", "barista"]),
+      role: z.enum(["manager", "cashier"]),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -2075,7 +2075,7 @@ export const Actions = {
       id: z.number().int().positive().nullable().default(null),
       name: z.string().trim().min(2, "اكتب الاسم").max(40),
       pin: z.string().regex(/^\d{4}$/, "الرمز لازم ٤ أرقام بالظبط"),
-      role: z.enum(["manager", "cashier", "barista"]),
+      role: z.enum(["manager", "cashier"]),
       active: z.boolean().default(true),
       actor: z.string().max(60).default(""),
       managerPin: z.string().max(10).default(""),

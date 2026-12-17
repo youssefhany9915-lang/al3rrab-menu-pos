@@ -11,7 +11,7 @@ const FIELDS = actionFields<typeof Actions>();
 
 type StaffRow = ApiResponse<typeof api, "listStaff">["staff"][number];
 
-const ROLE_ORDER: StaffRole[] = ["manager", "cashier", "barista"];
+const ROLE_ORDER: StaffRole[] = ["manager", "cashier"];
 
 /**
  * Manager-only: every staff member gets their own 4-digit code and a role.
@@ -240,8 +240,7 @@ function StaffForm({
           </div>
           <p className="mt-2 text-base text-[var(--dim)]">
             {role === "manager" && "المدير: كل حاجة — بيع ودرج وخامات وتقارير وأكواد الفريق."}
-            {role === "cashier" && "الكاشير: البيع والدرج بس."}
-            {role === "barista" && "الباريستا: طلبات التحضير والخامات بس — من غير فلوس."}
+            {role === "cashier" && "الكاشير / الباريستا: البيع والطلبات والتحضير والدرج والخامات."}
           </p>
         </div>
         {initial && (

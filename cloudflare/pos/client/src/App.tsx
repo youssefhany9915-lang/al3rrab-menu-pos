@@ -66,8 +66,10 @@ function loadSession(): Session | null {
   try {
     const raw = storeGet(SESSION_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Session;
-    return parsed.name && parsed.role && parsed.pin ? parsed : null;
+    const parsed = JSON.parse(raw) as Session & { role: string };
+    if (!parsed.name || !parsed.pin) return null;
+    // Legacy barista sessions merge into the cashier role.
+    return { ...parsed, role: parsed.role === "manager" ? "manager" : "cashier" };
   } catch {
     return null;
   }
@@ -257,9 +259,8 @@ function StartScreen({ onUnlock }: { onUnlock: (s: Session) => void }) {
 
 const ALL_TABS: { key: Tab; ar: string; Icon: typeof Calculator; roles: StaffRole[] }[] = [
   { key: "pos", ar: "بيع", Icon: Calculator, roles: ["manager", "cashier"] },
-  { key: "pos", ar: "الطلبات", Icon: ClipboardList, roles: ["barista"] },
   { key: "drawer", ar: "الدرج", Icon: Wallet, roles: ["manager", "cashier"] },
-  { key: "inventory", ar: "الخامات", Icon: Package, roles: ["manager", "cashier", "barista"] },
+  { key: "inventory", ar: "الخامات", Icon: Package, roles: ["manager", "cashier"] },
   { key: "reports", ar: "تقارير", Icon: BarChart3, roles: ["manager"] },
   { key: "staff", ar: "الفريق", Icon: Users, roles: ["manager"] },
 ];
@@ -288,7 +289,7 @@ export function App() {
   const dash = useQuery({
     queryKey: ["dashboard"],
     queryFn: () => api.getDashboard({}),
-    enabled: session != null && session.role !== "barista",
+    enabled: session != null,
     refetchInterval: 15000,
   });
 
@@ -300,7 +301,7 @@ export function App() {
           setSession(s);
           setLocked(false);
           setTab("pos");
-          setPosMode(s.role === "barista" ? "queue" : "till");
+          setPosMode("till");
         }}
       />
     );
@@ -308,7 +309,7 @@ export function App() {
 
   const { name: cashier, role } = session;
   const isManager = role === "manager";
-  const showMoney = role !== "barista";
+  const showMoney = true;
   const newOrders = dash.data?.newOrders ?? [];
   const lowAlerts = dash.data?.alerts ?? [];
   const drawerShortage =
@@ -333,7 +334,7 @@ export function App() {
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
 
-      {/* Header: brand, today's revenue (not for barista), who is signed in */}
+      {/* Header: brand, today's revenue, who is signed in */}
       <header className="border-b border-[var(--border)] bg-[var(--surface)] px-4 pt-safe">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 py-3">
           <p className="text-3xl leading-none font-extrabold text-[var(--accent)]">العرّاب</p>
@@ -405,12 +406,7 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-7xl px-3 pt-4 pb-44 md:pb-10">
-        {tab === "pos" &&
-          (role === "barista" ? (
-            <Pos cashier={cashier} mode={posMode} setMode={setPosMode} allowedModes={["queue", "display"]} />
-          ) : (
-            <Pos cashier={cashier} mode={posMode} setMode={setPosMode} />
-          ))}
+        {tab === "pos" && <Pos cashier={cashier} mode={posMode} setMode={setPosMode} />}
         {tab === "drawer" && showMoney && <Drawer cashier={cashier} manager={isManager} />}
         {tab === "inventory" && <Inventory cashier={cashier} manager={isManager} />}
         {tab === "reports" && isManager && <Reports onGoInventory={() => setTab("inventory")} cashier={cashier} />}

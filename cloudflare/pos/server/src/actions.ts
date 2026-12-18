@@ -876,6 +876,30 @@ export const Actions = {
     },
   }),
 
+  getOrderStatus: defineAction({
+    description:
+      "Public pickup-status check for one self-order from the menu: returns only the pickup number and preparation stage, no names, items, or totals.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({
+      number: z.number(),
+      prepStatus: z.enum(["new", "preparing", "ready", "done", "cancelled"]),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.orders)
+        .where(eq(schema.orders.id, args.id));
+      const order = rows[0];
+      if (!order) throw new Error("الطلب غير موجود");
+      const prepStatus =
+        order.status === "cancelled"
+          ? "cancelled"
+          : (order.prepStatus as "new" | "preparing" | "ready" | "done");
+      return { number: order.number, prepStatus };
+    },
+  }),
+
   setPrepStatus: defineAction({
     description: "Moves a pickup order along: new to preparing, preparing to ready, ready to done (picked up).",
     request: z.object({

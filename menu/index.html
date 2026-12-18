@@ -227,6 +227,50 @@ footer{margin-top:56px; border-top:1px solid var(--line); background:var(--bg2);
 #toast{position:fixed; top:16px; right:50%; transform:translate(50%,-80px); z-index:300; background:var(--gold2); color:#17220f;
   font-family:var(--head); font-weight:800; font-size:15px; border-radius:999px; padding:12px 22px; transition:.35s; box-shadow:0 12px 30px rgba(0,0,0,.5); max-width:92vw; text-align:center}
 #toast.show{transform:translate(50%,0)}
+
+/* ---------- order status (pickup stages) ---------- */
+#orderStatus{position:fixed; inset:0; z-index:400; display:none; overflow-y:auto;
+  background:radial-gradient(120% 60% at 50% 0%, #16241a 0%, var(--bg2) 62%)}
+#orderStatus.show{display:block}
+.os-in{max-width:480px; margin:0 auto; min-height:100%; display:flex; flex-direction:column; justify-content:center;
+  text-align:center; padding:calc(30px + env(safe-area-inset-top,0px)) 24px calc(30px + env(safe-area-inset-bottom,0px))}
+.os-brand{font-family:var(--latin); font-weight:700; letter-spacing:.42em; text-indent:.42em; font-size:13px; color:var(--gold2)}
+.os-ar{font-family:var(--head); font-weight:700; font-size:34px; line-height:1.4; margin-top:2px}
+.os-rule{width:120px; height:1px; background:var(--gold); margin:10px auto 0; position:relative}
+.os-rule::after{content:""; position:absolute; top:-3.5px; right:calc(50% - 4px); width:8px; height:8px; background:var(--gold); transform:rotate(45deg)}
+.os-title{font-size:clamp(34px,9vw,44px); font-weight:700; margin:32px 0 0}
+.os-title-en{color:var(--muted); font-size:15px; margin-top:2px}
+.os-numwrap{margin:34px auto 0; width:196px; height:196px; border:2px solid var(--gold); border-radius:50%;
+  display:grid; place-items:center; position:relative}
+.os-numwrap::before{content:""; position:absolute; inset:7px; border:1px solid var(--gold-dim); border-radius:50%}
+.os-num{font-family:var(--latin); font-weight:800; font-size:92px; line-height:1; color:var(--gold2)}
+.os-numlabel{font-family:var(--head); font-size:19px; color:var(--muted); margin-top:18px}
+#orderStatus.ready .os-numwrap{animation:osPulse 1.6s ease-in-out infinite}
+@keyframes osPulse{0%,100%{box-shadow:0 0 0 0 rgba(201,163,95,.0)}50%{box-shadow:0 0 0 14px rgba(201,163,95,.14)}}
+.os-stages{display:flex; margin:42px 2px 0}
+.os-stage{flex:1; position:relative; text-align:center}
+.os-stage:not(:last-child)::after{content:""; position:absolute; top:21px; right:calc(50% + 24px);
+  width:calc(100% - 48px); height:2px; background:#3a4a3c}
+.os-stage.line-on:not(:last-child)::after{background:var(--gold)}
+.os-dot{width:44px; height:44px; margin:0 auto; border-radius:50%; border:2px solid #51604f; background:var(--bg2);
+  display:grid; place-items:center; color:#17220f; font-weight:900; font-size:19px; position:relative; z-index:1}
+.os-dot i{width:16px; height:16px; border-radius:50%; background:var(--gold2); display:block}
+.os-stage.done .os-dot{background:var(--gold); border-color:var(--gold)}
+.os-stage.current .os-dot{border-color:var(--gold2); box-shadow:0 0 0 5px rgba(201,163,95,.15)}
+.os-label{margin-top:12px; font-family:var(--head); font-size:17px; font-weight:600; color:var(--muted)}
+.os-stage.done .os-label{color:var(--cream)}
+.os-stage.current .os-label{color:var(--gold2); font-weight:800}
+.os-note{margin-top:38px; border:1px solid var(--gold-dim); background:rgba(26,41,31,.55); border-radius:18px; padding:18px 16px}
+.os-note b{font-family:var(--head); font-size:19px; display:block; line-height:1.7}
+.os-note span{color:var(--muted); font-size:15px}
+.os-browse{margin:20px auto 0; background:none; border:none; color:var(--gold2); font-family:var(--head);
+  font-weight:700; font-size:16px; padding:12px 20px; min-height:48px}
+#orderPill{position:fixed; bottom:calc(88px + env(safe-area-inset-bottom,0px)); right:50%; transform:translateX(50%);
+  z-index:350; display:none; background:var(--panel2); color:var(--cream); border:1px solid var(--gold);
+  border-radius:999px; padding:12px 24px; font-family:var(--head); font-weight:800; font-size:15px; min-height:50px;
+  box-shadow:0 12px 30px rgba(0,0,0,.5); white-space:nowrap}
+#orderPill.show{display:block}
+#orderPill.ready{background:var(--gold2); color:#17220f}
 </style>
 </head>
 <body>
@@ -288,6 +332,25 @@ footer{margin-top:56px; border-top:1px solid var(--line); background:var(--bg2);
 <div class="sheet" id="productSheet" role="dialog" aria-modal="true"></div>
 <div class="sheet" id="cartSheet" role="dialog" aria-modal="true"></div>
 <div class="sheet" id="quizSheet" role="dialog" aria-modal="true"></div>
+<div id="orderStatus" role="dialog" aria-modal="true">
+ <div class="os-in">
+  <div class="os-brand" dir="ltr">AL3RRAB</div>
+  <div class="os-ar">العرّاب</div>
+  <div class="os-rule"></div>
+  <h2 class="os-title" id="osTitle">تم تسجيل طلبك</h2>
+  <div class="os-title-en" id="osTitleEn" dir="ltr">Your order has been received</div>
+  <div class="os-numwrap"><div class="os-num" id="osNum">–</div></div>
+  <div class="os-numlabel">رقم الاستلام · Pickup Number</div>
+  <div class="os-stages" id="osStages">
+   <div class="os-stage"><div class="os-dot"></div><div class="os-label">اتسجّل</div></div>
+   <div class="os-stage"><div class="os-dot"></div><div class="os-label">بيتحضّر</div></div>
+   <div class="os-stage"><div class="os-dot"></div><div class="os-label">جاهز للاستلام</div></div>
+  </div>
+  <div class="os-note" id="osNote"><b>ابقَ في هذه الصفحة، ستتحدّث تلقائياً</b><span>وسننبّهك هنا فور جاهزية طلبك</span></div>
+  <button class="os-browse" id="osBrowse">تصفّح القائمة · Browse the Menu</button>
+ </div>
+</div>
+<button id="orderPill"></button>
 <div id="toast"></div>
 
 <script>
@@ -695,6 +758,79 @@ function toast(msg){
 document.addEventListener('keydown', function(e){ if(e.key === 'Escape') closeSheets(); });
 </script>
 <script src="config.js"></script><script>
+/* order status: pickup number + live stages from the POS */
+var OS_KEY='al3rrab_order', osOrder=null, osPrev=null, osTimer=null, osFinished=false;
+var OS_TITLES={
+ new:['تم تسجيل طلبك','Your order has been received','ابقَ في هذه الصفحة، ستتحدّث تلقائياً','وسننبّهك هنا فور جاهزية طلبك'],
+ preparing:['طلبك قيد التحضير','Your order is being prepared','ابقَ في هذه الصفحة، ستتحدّث تلقائياً','وسننبّهك هنا فور جاهزية طلبك'],
+ ready:['طلبك جاهز للاستلام','Your order is ready for pickup','تفضّل إلى الكاونتر لاستلام طلبك','اذكر رقم الاستلام عند الكاونتر'],
+ done:['تم الاستلام، بالهناء والشفاء','Picked up — enjoy your order','شكراً لزيارتك','نتمنى لك وقتاً طيباً'],
+ cancelled:['أُلغي هذا الطلب','This order was cancelled','يرجى مراجعة الكاونتر','وسيساعدك فريقنا على الفور']};
+var OS_PILL={new:'اتسجّل',preparing:'بيتحضّر',ready:'جاهز للاستلام ✓',done:'تم الاستلام',cancelled:'أُلغي الطلب'};
+function osEl(id){return document.getElementById(id)}
+function osRender(st){
+ var t=OS_TITLES[st]||OS_TITLES.new;
+ osEl('osTitle').textContent=t[0]; osEl('osTitleEn').textContent=t[1];
+ osEl('osNote').innerHTML='<b>'+t[2]+'</b><span>'+t[3]+'</span>';
+ var idx={new:0,preparing:1,ready:2,done:3,cancelled:-1}[st];
+ var stages=osEl('osStages').children;
+ for(var i=0;i<stages.length;i++){
+  var cls='os-stage';
+  if(i<idx||st==='done')cls+=' done'; else if(i===idx)cls+=' current';
+  if(i<idx)cls+=' line-on';
+  stages[i].className=cls;
+  stages[i].firstChild.innerHTML=(i<idx||st==='done')?'✓':(i===idx?'<i></i>':'');
+ }
+ osEl('orderStatus').classList.toggle('ready',st==='ready');
+ var pill=osEl('orderPill');
+ if(osOrder){pill.textContent='طلبك رقم '+osOrder.number+' · '+(OS_PILL[st]||'');pill.classList.toggle('ready',st==='ready');}
+}
+function osShow(){osEl('orderStatus').classList.add('show');osEl('orderPill').classList.remove('show');document.body.style.overflow='hidden'}
+function osHide(){osEl('orderStatus').classList.remove('show');document.body.style.overflow='';
+ if(osOrder&&!osFinished)osEl('orderPill').classList.add('show')}
+function osStop(){if(osTimer){clearInterval(osTimer);osTimer=null}}
+async function osPoll(){
+ if(!osOrder)return;
+ try{
+  var base=(window.AL3RRAB_POS_URL||'').replace(/\/$/,'');if(!base)return;
+  var r=await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},
+   body:JSON.stringify({action:'getOrderStatus',args:{id:osOrder.id}})});
+  var j=await r.json();
+  if(!r.ok){if((j.error||'').indexOf('غير موجود')>-1){osStop();try{localStorage.removeItem(OS_KEY)}catch(e){}osOrder=null;osHide();osEl('orderPill').classList.remove('show')}return}
+  osOrder.number=j.number; osEl('osNum').textContent=j.number;
+  var st=j.prepStatus;
+  if(st==='ready'&&osPrev&&osPrev!=='ready'){
+   try{if(navigator.vibrate)navigator.vibrate([220,110,220,110,420])}catch(e){}
+   toast('طلبك جاهز للاستلام ✓ رقم '+j.number);
+   document.title='✓ طلبك جاهز للاستلام · AL3RRAB';
+  }
+  osPrev=st; osRender(st);
+  if(st==='done'||st==='cancelled'){
+   osFinished=true; osStop();
+   try{localStorage.removeItem(OS_KEY)}catch(e){}
+   osEl('orderPill').classList.remove('show');
+   if(st==='done')document.title='العرّاب AL3RRAB — القائمة · Menu';
+  }
+ }catch(e){}
+}
+function osStart(id,number){
+ osOrder={id:id,number:number}; osPrev=null; osFinished=false;
+ try{localStorage.setItem(OS_KEY,JSON.stringify({id:id,number:number,ts:Date.now()}))}catch(e){}
+ osEl('osNum').textContent=number; osRender('new'); osShow();
+ osPoll(); osStop(); osTimer=setInterval(osPoll,5000);
+}
+osEl('osBrowse').addEventListener('click',osHide);
+osEl('orderPill').addEventListener('click',osShow);
+(function(){
+ try{
+  var saved=JSON.parse(localStorage.getItem(OS_KEY)||'null');
+  if(saved&&saved.id&&Date.now()-(saved.ts||0)<4*60*60*1000){
+   osOrder={id:saved.id,number:saved.number}; osFinished=false;
+   osEl('osNum').textContent=saved.number; osRender('new'); osShow();
+   osPoll(); osTimer=setInterval(osPoll,5000);
+  }else if(saved){localStorage.removeItem(OS_KEY)}
+ }catch(e){}
+})();
 document.addEventListener('click',async function(e){if(e.target.id!=='sendBtn')return;e.target.disabled=true;e.target.textContent='جارٍ الإرسال…';
 try{var base=(window.AL3RRAB_POS_URL||'').replace(/\/$/,'');if(!base)throw new Error('رابط الكاشير غير مضبوط في config.js');
 var gm=await (await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'getMenu',args:{}})})).json();
@@ -702,7 +838,7 @@ var byEn={};gm.items.forEach(function(i){byEn[i.nameEn.toLowerCase()]=i.id});byE
 var lines=cart.map(function(c){var id=byEn[(c.item.en||'').toLowerCase()];if(!id)throw new Error('صنف غير موجود في الكاشير: '+c.item.ar);return{menuItemId:id,qty:c.qty}});
 var r=await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'createOrder',args:{lines:lines,orderType:'takeaway',paymentMethod:'cash',source:'self',customerName:(document.getElementById('custName')||{}).value||''}})});
 var j=await r.json();if(!r.ok)throw new Error(j.error||'تعذر إرسال الطلب');
-toast('تم استلام طلبك بنجاح ✓ رقم الاستلام: '+j.order.number);cart=[];updateCartBar();closeSheets();
+cart=[];updateCartBar();closeSheets();osStart(j.order.id,j.order.number);
 }catch(err){toast('تعذّر إرسال الطلب، حاول مرة أخرى أو اطلب من الكاونتر')}e.target.disabled=false;e.target.textContent='إرسال الطلب · Send Order';});
 </script></body>
 </html>

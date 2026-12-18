@@ -271,6 +271,20 @@ footer{margin-top:56px; border-top:1px solid var(--line); background:var(--bg2);
   box-shadow:0 12px 30px rgba(0,0,0,.5); white-space:nowrap}
 #orderPill.show{display:block}
 #orderPill.ready{background:var(--gold2); color:#17220f}
+
+/* mobile sheet overflow fix */
+html,body{width:100%;max-width:100%;overflow-x:clip}
+.sheet{inset-inline:0;width:100%;max-width:100dvw;margin-inline:auto;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+@media(min-width:760px){.sheet{max-width:min(560px,100dvw)}}
+.sheet-img,.sheet-bd{width:100%;max-width:100%;min-width:0}
+.sheet-bd{overflow-wrap:anywhere}
+.sheet-bd h3,.sheet-bd .en-name,.story{max-width:100%}
+.sizes{flex-wrap:wrap;width:100%;max-width:100%}
+.sizes button{flex:1 1 140px;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.qtyrow{flex-wrap:wrap;gap:12px}
+.chips{max-width:100%}
+.chips span{max-width:100%;overflow-wrap:anywhere}
+.order-btn,.ghost-btn{max-width:100%;white-space:normal}
 </style>
 </head>
 <body>

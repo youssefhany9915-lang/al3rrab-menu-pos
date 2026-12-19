@@ -23,6 +23,7 @@ import { Drawer } from "./views/Drawer";
 import { Inventory } from "./views/Inventory";
 import { Reports } from "./views/Reports";
 import { Staff } from "./views/Staff";
+import { openCashDrawer } from "./drawer";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -284,6 +285,19 @@ export function App() {
     };
   }, [session, locked]);
   const [tab, setTab] = useState<Tab>("pos");
+  // F12 opens the drawer from anywhere after login. On the sell screen the
+  // Pos view handles F12 itself (drawer + cash sale), so skip it there.
+  useEffect(() => {
+    if (!session || locked || tab === "pos") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F12") {
+        e.preventDefault();
+        if (!e.repeat) void openCashDrawer(session.name, "F12");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [session, locked, tab]);
   const [posMode, setPosMode] = useState<PosMode>("till");
   const [alertsOpen, setAlertsOpen] = useState(false);
   const dash = useQuery({

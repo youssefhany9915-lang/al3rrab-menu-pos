@@ -162,6 +162,7 @@ export type ReceiptData = {
   discount: number;
   total: number;
   paymentMethod: string;
+  creditCustomerName?: string;
   paidAmount: number | null;
   changeDue: number | null;
 };
@@ -214,7 +215,7 @@ export function Receipt({ data }: { data: ReceiptData }) {
         </p>
         <p className="flex justify-between">
           <span>
-            الدفع: {data.paymentMethod === "cash" ? "نقدي" : data.paymentMethod === "card" ? "بطاقة" : "إنستاباي"}
+            الدفع: {data.paymentMethod === "cash" ? "نقدي" : data.paymentMethod === "card" ? "بطاقة" : data.paymentMethod === "credit" ? `آجل${data.creditCustomerName ? ` على ${data.creditCustomerName}` : ""}` : "إنستاباي"}
           </span>
           {data.paidAmount != null && (
             <span className="num">المدفوع {data.paidAmount.toLocaleString("en-US")} جنيه</span>

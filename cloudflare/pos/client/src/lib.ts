@@ -49,6 +49,7 @@ export const PAYMENT_LABELS: Record<string, string> = {
   cash: "نقدي",
   card: "بطاقة",
   instapay: "إنستاباي",
+  credit: "آجل",
 };
 
 export const ORDER_TYPE_LABELS: Record<string, string> = {

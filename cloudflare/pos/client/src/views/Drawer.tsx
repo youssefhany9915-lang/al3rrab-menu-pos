@@ -6,6 +6,7 @@ import { api } from "../api";
 import { dateTimeLabel, egp, timeLabel, varianceLabel } from "../lib";
 import { Card, Field, LoadError, Loading, Modal, More, Notice, btnGhost, btnGold, inputCls } from "../components";
 import { Attendance } from "./Attendance";
+import { openCashDrawer } from "../drawer";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -60,6 +61,7 @@ export function Drawer({ cashier = "", manager = true }: { cashier?: string; man
   const [openChecks, setOpenChecks] = useState<Record<string, boolean>>({});
   const [closeChecks, setCloseChecks] = useState<Record<string, boolean>>({});
   const [endOpen, setEndOpen] = useState(false);
+  const [drawerMsg, setDrawerMsg] = useState("");
   const attendanceQ = useQuery({ queryKey: ["attendance"], queryFn: () => api.getAttendance({}) });
   const payrollQ = useQuery({
     queryKey: ["payroll", new Date().toISOString().slice(0, 7)],
@@ -214,6 +216,17 @@ export function Drawer({ cashier = "", manager = true }: { cashier?: string; man
         {error && <div className="mt-3"><Notice text={error} tone="error" /></div>}
       </Card>
 
+      <button
+        type="button"
+        className={`${btnGhost} min-h-16 w-full text-2xl font-extrabold`}
+        onClick={() => {
+          void openCashDrawer(cashier, "زر الدرج");
+          setDrawerMsg("أمر فتح الدرج اتبعت ✓");
+        }}
+      >
+        افتح الدرج <span className="num">F12</span>
+      </button>
+      {drawerMsg && <Notice text={drawerMsg} tone="success" />}
       <button type="button" className={`${btnGold} min-h-16 w-full text-2xl`} onClick={() => setEndOpen(true)}>
         نهاية الشيفت
       </button>

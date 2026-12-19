@@ -544,7 +544,8 @@ export const Actions = {
         .max(100),
       orderType: z.enum(["dine_in", "takeaway", "delivery"]),
       discount: z.number().min(0).max(1000000).default(0),
-      paymentMethod: z.enum(["cash", "card", "instapay"]),
+      paymentMethod: z.enum(["cash", "card", "instapay", "credit"]),
+      creditCustomerId: z.number().int().positive().nullable().default(null),
       paidAmount: z.number().min(0).max(1000000).nullable().default(null),
       cashier: z.string().trim().max(60).default(""),
       source: z.enum(["cashier", "self"]).default("cashier"),
@@ -570,6 +571,16 @@ export const Actions = {
         .from(schema.menuItems)
         .where(inArray(schema.menuItems.id, args.lines.map((l) => l.menuItemId)));
       const byId = new Map(items.map((i) => [i.id, i]));
+      let creditCustomer: typeof schema.creditCustomers.$inferSelect | null = null;
+      if (args.paymentMethod === "credit") {
+        if (!args.creditCustomerId) throw new Error("اختار عميل الآجل الأول");
+        const rows = await db
+          .select()
+          .from(schema.creditCustomers)
+          .where(and(eq(schema.creditCustomers.id, args.creditCustomerId), eq(schema.creditCustomers.active, 1)));
+        creditCustomer = rows[0] ?? null;
+        if (!creditCustomer) throw new Error("عميل الآجل غير موجود");
+      }
       let subtotal = 0;
       const lineRows: (typeof schema.orderLines.$inferInsert)[] = [];
       for (const line of args.lines) {
@@ -615,13 +626,14 @@ export const Actions = {
           discount,
           total,
           paymentMethod: args.paymentMethod,
+          creditCustomerId: creditCustomer ? creditCustomer.id : null,
           paidAmount,
           changeDue,
           status: "completed",
           cashier: args.source === "self" ? "" : args.cashier,
           source: args.source,
-          customerName: args.customerName,
-          customerPhone: args.customerPhone.replace(/[^0-9+]/g, ""),
+          customerName: creditCustomer ? creditCustomer.name : args.customerName,
+          customerPhone: creditCustomer && !args.customerPhone ? creditCustomer.phone : args.customerPhone.replace(/[^0-9+]/g, ""),
           note: args.note,
           paymentStatus: args.source === "self" ? "unpaid" : "paid",
           prepStatus: args.source === "self" ? "new" : "preparing",
@@ -685,6 +697,17 @@ export const Actions = {
       }
       const [first, ...rest] = statements;
       if (first) await db.batch([first, ...rest]);
+      if (creditCustomer) {
+        await db.insert(schema.creditTransactions).values({
+          customerId: creditCustomer.id,
+          kind: "charge",
+          amount: total,
+          orderId: order.id,
+          method: "credit",
+          note: `فاتورة #${number}`,
+          actor: args.cashier,
+        });
+      }
       if (args.customerPhone.trim()) {
         const phone = args.customerPhone.replace(/[^0-9+]/g, "");
         const existing = await db.select().from(schema.customers).where(eq(schema.customers.phone, phone));
@@ -708,7 +731,7 @@ export const Actions = {
         ctx,
         args.source === "self" ? args.customerName || "عميل" : args.cashier,
         args.source === "self" ? "طلب عميل" : "بيع",
-        `طلب #${number} · ${total} جنيه${discount > 0 ? ` · خصم ${discount} جنيه${args.discountPct > 0 ? ` (${args.discountPct}%)` : ""}` : ""}`,
+        `طلب #${number} · ${total} جنيه${creditCustomer ? ` · آجل على ${creditCustomer.name}` : ""}${discount > 0 ? ` · خصم ${discount} جنيه${args.discountPct > 0 ? ` (${args.discountPct}%)` : ""}` : ""}`,
       );
       ctx.invalidateQueries();
       return { order: { id: order.id, number, total, changeDue }, shortages };
@@ -844,6 +867,17 @@ export const Actions = {
       }
       const [first, ...rest] = statements;
       if (first) await db.batch([first, ...rest]);
+      if (order.paymentMethod === "credit" && order.creditCustomerId) {
+        await db.insert(schema.creditTransactions).values({
+          customerId: order.creditCustomerId,
+          kind: args.status === "cancelled" ? "payment" : "charge",
+          amount: order.total,
+          orderId: order.id,
+          method: "credit",
+          note: args.status === "cancelled" ? `إلغاء فاتورة آجل #${order.number}` : `استعادة فاتورة آجل #${order.number}`,
+          actor: args.actor,
+        });
+      }
       await audit(
         ctx,
         args.actor,
@@ -2168,6 +2202,340 @@ export const Actions = {
       await audit(ctx, args.actor, "حذف حساب دخول", target.name);
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  openDrawer: defineAction({
+    description:
+      "Records a cash-drawer opening (F12 / drawer button) in the audit log. The physical kick happens on the till device (printer/serial drawer); this only logs who opened it and why.",
+    request: z.object({
+      actor: z.string().trim().max(60).default(""),
+      reason: z.string().trim().max(120).default(""),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await audit(ctx, args.actor, "فتح الدرج", args.reason);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  holdInvoice: defineAction({
+    description:
+      "Parks the current invoice on a table (F9): stores the full cart snapshot so it can be restored and completed later. One held invoice per table label.",
+    request: z.object({
+      tableLabel: z.string().trim().min(1).max(40),
+      cartJson: z.string().min(2).max(30000),
+      total: z.number().min(0).max(1000000),
+      cashier: z.string().trim().max(60).default(""),
+    }),
+    response: z.object({ id: z.number(), tableLabel: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      try {
+        JSON.parse(args.cartJson);
+      } catch {
+        throw new Error("الفاتورة غير صالحة للتعليق");
+      }
+      const existing = await db
+        .select()
+        .from(schema.heldInvoices)
+        .where(eq(schema.heldInvoices.tableLabel, args.tableLabel));
+      if (existing[0]) {
+        throw new Error(`ترابيزة ${args.tableLabel} عليها فاتورة معلقة أصلًا — كمّلها الأول أو اختار ترابيزة تانية`);
+      }
+      const [row] = await db
+        .insert(schema.heldInvoices)
+        .values({
+          tableLabel: args.tableLabel,
+          cartJson: args.cartJson,
+          total: round2(args.total),
+          cashier: args.cashier,
+        })
+        .returning({ id: schema.heldInvoices.id });
+      if (!row) throw new Error("تعذّر تعليق الفاتورة");
+      await audit(ctx, args.cashier, "تعليق فاتورة", `ترابيزة ${args.tableLabel} · ${round2(args.total)} جنيه`);
+      ctx.invalidateQueries();
+      return { id: row.id, tableLabel: args.tableLabel };
+    },
+  }),
+
+  listHeldInvoices: defineAction({
+    description: "Lists invoices parked on tables (F9), oldest first, with their cart snapshots.",
+    request: z.object({}),
+    response: z.object({
+      held: z.array(
+        z.object({
+          id: z.number(),
+          tableLabel: z.string(),
+          cartJson: z.string(),
+          total: z.number(),
+          cashier: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.heldInvoices)
+        .orderBy(asc(schema.heldInvoices.id));
+      return {
+        held: rows.map((r) => ({
+          id: r.id,
+          tableLabel: r.tableLabel,
+          cartJson: r.cartJson,
+          total: r.total,
+          cashier: r.cashier,
+          createdAt: r.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  resumeHeldInvoice: defineAction({
+    description:
+      "Restores a parked table invoice into the till and removes it from the held list, so it can be edited and paid.",
+    request: z.object({
+      id: z.number().int().positive(),
+      actor: z.string().trim().max(60).default(""),
+    }),
+    response: z.object({
+      tableLabel: z.string(),
+      cartJson: z.string(),
+      total: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .delete(schema.heldInvoices)
+        .where(eq(schema.heldInvoices.id, args.id))
+        .returning();
+      if (!row) throw new Error("الفاتورة المعلقة غير موجودة — يمكن حد كمّلها");
+      await audit(ctx, args.actor, "استرجاع فاتورة معلقة", `ترابيزة ${row.tableLabel} · ${row.total} جنيه`);
+      ctx.invalidateQueries();
+      return { tableLabel: row.tableLabel, cartJson: row.cartJson, total: row.total };
+    },
+  }),
+
+  deleteHeldInvoice: defineAction({
+    description: "Cancels a parked table invoice without selling it.",
+    request: z.object({
+      id: z.number().int().positive(),
+      actor: z.string().trim().max(60).default(""),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .delete(schema.heldInvoices)
+        .where(eq(schema.heldInvoices.id, args.id))
+        .returning();
+      if (!row) throw new Error("الفاتورة المعلقة غير موجودة");
+      await audit(ctx, args.actor, "إلغاء فاتورة معلقة", `ترابيزة ${row.tableLabel} · ${row.total} جنيه`);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  listCreditCustomers: defineAction({
+    description:
+      "Lists regulars who pay later (آجل) with each one's outstanding balance (charges minus payments) and recent transactions.",
+    request: z.object({}),
+    response: z.object({
+      customers: z.array(
+        z.object({
+          id: z.number(),
+          name: z.string(),
+          phone: z.string(),
+          note: z.string(),
+          balance: z.number(),
+          totalCharged: z.number(),
+          totalPaid: z.number(),
+          history: z.array(
+            z.object({
+              id: z.number(),
+              kind: z.string(),
+              amount: z.number(),
+              method: z.string(),
+              note: z.string(),
+              actor: z.string(),
+              createdAt: z.string(),
+            }),
+          ),
+        }),
+      ),
+      totalDue: z.number(),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const custs = await db
+        .select()
+        .from(schema.creditCustomers)
+        .where(eq(schema.creditCustomers.active, 1))
+        .orderBy(asc(schema.creditCustomers.name));
+      const txs = await db
+        .select()
+        .from(schema.creditTransactions)
+        .orderBy(desc(schema.creditTransactions.id));
+      const customers = custs.map((c) => {
+        const mine = txs.filter((t) => t.customerId === c.id);
+        const totalCharged = round2(mine.filter((t) => t.kind === "charge").reduce((s, t) => s + t.amount, 0));
+        const totalPaid = round2(mine.filter((t) => t.kind === "payment").reduce((s, t) => s + t.amount, 0));
+        return {
+          id: c.id,
+          name: c.name,
+          phone: c.phone,
+          note: c.note,
+          balance: round2(totalCharged - totalPaid),
+          totalCharged,
+          totalPaid,
+          history: mine.slice(0, 20).map((t) => ({
+            id: t.id,
+            kind: t.kind,
+            amount: t.amount,
+            method: t.method,
+            note: t.note,
+            actor: t.actor,
+            createdAt: t.createdAt.toISOString(),
+          })),
+        };
+      });
+      customers.sort((a, b) => b.balance - a.balance);
+      return {
+        customers,
+        totalDue: round2(customers.reduce((s, c) => s + Math.max(0, c.balance), 0)),
+      };
+    },
+  }),
+
+  addCreditCustomer: defineAction({
+    description: "Adds a regular customer who pays later (آجل), with an optional opening balance owed.",
+    request: z.object({
+      name: z.string().trim().min(1).max(80),
+      phone: z.string().trim().max(20).default(""),
+      note: z.string().trim().max(200).default(""),
+      openingBalance: z.number().min(0).max(1000000).default(0),
+      actor: z.string().trim().max(60).default(""),
+    }),
+    response: z.object({ id: z.number(), name: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const dup = await db
+        .select()
+        .from(schema.creditCustomers)
+        .where(and(eq(schema.creditCustomers.name, args.name), eq(schema.creditCustomers.active, 1)));
+      if (dup[0]) throw new Error(`«${args.name}» موجود أصلًا في عملاء الآجل`);
+      const [row] = await db
+        .insert(schema.creditCustomers)
+        .values({ name: args.name, phone: args.phone.replace(/[^0-9+]/g, ""), note: args.note })
+        .returning({ id: schema.creditCustomers.id });
+      if (!row) throw new Error("تعذّر إضافة العميل");
+      if (args.openingBalance > 0) {
+        await db.insert(schema.creditTransactions).values({
+          customerId: row.id,
+          kind: "charge",
+          amount: round2(args.openingBalance),
+          method: "credit",
+          note: "رصيد سابق",
+          actor: args.actor,
+        });
+      }
+      await audit(ctx, args.actor, "عميل آجل جديد", args.name);
+      ctx.invalidateQueries();
+      return { id: row.id, name: args.name };
+    },
+  }),
+
+  recordCreditPayment: defineAction({
+    description:
+      "Records a repayment from a credit regular. Cash repayments during an open shift enter the drawer expectation as cash-in.",
+    request: z.object({
+      customerId: z.number().int().positive(),
+      amount: z.number().positive().max(1000000),
+      method: z.enum(["cash", "card", "instapay"]).default("cash"),
+      note: z.string().trim().max(200).default(""),
+      actor: z.string().trim().max(60).default(""),
+    }),
+    response: z.object({ balance: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [cust] = await db
+        .select()
+        .from(schema.creditCustomers)
+        .where(and(eq(schema.creditCustomers.id, args.customerId), eq(schema.creditCustomers.active, 1)));
+      if (!cust) throw new Error("عميل الآجل غير موجود");
+      const txs = await db
+        .select()
+        .from(schema.creditTransactions)
+        .where(eq(schema.creditTransactions.customerId, cust.id));
+      const balance = round2(
+        txs.reduce((s, t) => s + (t.kind === "charge" ? t.amount : -t.amount), 0),
+      );
+      const amount = round2(args.amount);
+      if (amount > balance) {
+        throw new Error(`المبلغ أكبر من اللي عليه — المستحق ${balance} جنيه بس`);
+      }
+      await db.insert(schema.creditTransactions).values({
+        customerId: cust.id,
+        kind: "payment",
+        amount,
+        method: args.method,
+        note: args.note || "سداد آجل",
+        actor: args.actor,
+      });
+      if (args.method === "cash") {
+        const shift = await openShiftRow(ctx);
+        if (shift) {
+          await db.insert(schema.cashMovements).values({
+            shiftId: shift.id,
+            kind: "cash_in",
+            amount,
+            note: `سداد آجل · ${cust.name}`,
+          });
+        }
+      }
+      await audit(ctx, args.actor, "سداد آجل", `${cust.name} · ${amount} جنيه (${args.method})`);
+      ctx.invalidateQueries();
+      return { balance: round2(balance - amount) };
+    },
+  }),
+
+  recordCreditCharge: defineAction({
+    description: "Adds a manual amount owed by a credit regular (an invoice taken outside the till).",
+    request: z.object({
+      customerId: z.number().int().positive(),
+      amount: z.number().positive().max(1000000),
+      note: z.string().trim().max(200).default(""),
+      actor: z.string().trim().max(60).default(""),
+    }),
+    response: z.object({ balance: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [cust] = await db
+        .select()
+        .from(schema.creditCustomers)
+        .where(and(eq(schema.creditCustomers.id, args.customerId), eq(schema.creditCustomers.active, 1)));
+      if (!cust) throw new Error("عميل الآجل غير موجود");
+      const amount = round2(args.amount);
+      await db.insert(schema.creditTransactions).values({
+        customerId: cust.id,
+        kind: "charge",
+        amount,
+        method: "credit",
+        note: args.note || "مبلغ آجل",
+        actor: args.actor,
+      });
+      const txs = await db
+        .select()
+        .from(schema.creditTransactions)
+        .where(eq(schema.creditTransactions.customerId, cust.id));
+      await audit(ctx, args.actor, "مبلغ آجل", `${cust.name} · ${amount} جنيه`);
+      ctx.invalidateQueries();
+      return {
+        balance: round2(txs.reduce((s, t) => s + (t.kind === "charge" ? t.amount : -t.amount), 0)),
+      };
     },
   }),
 } satisfies ActionsModule;

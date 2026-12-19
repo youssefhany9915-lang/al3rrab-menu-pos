@@ -92,6 +92,27 @@
       "when": 1797546790159,
       "tag": "0013_staff_accounts_with_pin_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797547013000,
+      "tag": "0014_merge_barista_into_cashier",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797547014000,
+      "tag": "0015_menu_combos_and_missing_items",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797547015000,
+      "tag": "0016_held_invoices_and_credit",
+      "breakpoints": true
     }
   ]
 }

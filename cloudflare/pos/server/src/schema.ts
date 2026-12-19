@@ -31,9 +31,11 @@ export const orders = sqliteTable("orders", {
   subtotal: real("subtotal").notNull(),
   discount: real("discount").notNull().default(0),
   total: real("total").notNull(),
-  paymentMethod: text("payment_method", { enum: ["cash", "card", "instapay"] })
+  paymentMethod: text("payment_method", { enum: ["cash", "card", "instapay", "credit"] })
     .notNull()
     .default("cash"),
+  // set when paymentMethod = "credit": the regular who owes this invoice
+  creditCustomerId: integer("credit_customer_id"),
   paidAmount: real("paid_amount"),
   changeDue: real("change_due"),
   status: text("status", { enum: ["completed", "cancelled"] })
@@ -202,6 +204,49 @@ export const payrollPayments = sqliteTable("payroll_payments", {
   staffName: text("staff_name").notNull(),
   month: text("month").notNull(),
   paidAt: integer("paid_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Invoice parked on a table (F9): the whole cart snapshot, restored later
+// into the till exactly as it was left.
+export const heldInvoices = sqliteTable("held_invoices", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  tableLabel: text("table_label").notNull(),
+  // JSON snapshot: { lines: [{ item, qty }], discount, discountPct,
+  // orderType, note, phone, optIn }
+  cartJson: text("cart_json").notNull(),
+  total: real("total").notNull().default(0),
+  cashier: text("cashier").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Regulars who pay later (آجل). Balance = charges - payments in
+// credit_transactions; never stored, always computed.
+export const creditCustomers = sqliteTable("credit_customers", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  phone: text("phone").notNull().default(""),
+  note: text("note").notNull().default(""),
+  active: integer("active").notNull().default(1),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+export const creditTransactions = sqliteTable("credit_transactions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  customerId: integer("customer_id").notNull(),
+  kind: text("kind", { enum: ["charge", "payment"] }).notNull(),
+  amount: real("amount").notNull(),
+  // charge from a POS invoice; null for manual entries / payments
+  orderId: integer("order_id"),
+  method: text("method").notNull().default(""),
+  note: text("note").notNull().default(""),
+  actor: text("actor").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
 });

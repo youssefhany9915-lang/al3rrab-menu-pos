@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Minus, Plus, Printer } from "lucide-react";
 import { actionFields } from "../shims";
@@ -19,11 +19,20 @@ import {
 } from "../components";
 import { ItemGrid, chipCls, type CartLine, type MenuItem } from "./ItemGrid";
 import { PickupDisplay, Queue, useQueue } from "./Queue";
+import {
+  CreditCustomers,
+  HeldInvoices,
+  useCredit,
+  useHeld,
+  type HeldInvoice,
+  type HeldSnapshot,
+} from "./HeldCredit";
+import { openCashDrawer } from "../drawer";
 import { ManagerPinModal, getDiscountThreshold } from "../security";
 
 const FIELDS = actionFields<typeof Actions>();
 
-export type PosMode = "till" | "queue" | "display";
+export type PosMode = "till" | "queue" | "display" | "held" | "credit";
 
 export function Pos({
   cashier,
@@ -49,7 +58,15 @@ export function Pos({
   const [phone, setPhone] = useState("");
   const [optIn, setOptIn] = useState(false);
   const [pinGate, setPinGate] = useState(false);
-  const [payment, setPayment] = useState<"cash" | "card" | "instapay">("cash");
+  const [payment, setPayment] = useState<"cash" | "card" | "instapay" | "credit">("cash");
+  const [creditCustomerId, setCreditCustomerId] = useState<number | null>(null);
+  const [holdOpen, setHoldOpen] = useState(false);
+  const [tableLabel, setTableLabel] = useState("");
+  const [notice, setNotice] = useState("");
+  const heldQ = useHeld();
+  const creditQ = useCredit();
+  const heldCount = heldQ.data?.held.length ?? 0;
+  const creditDueCount = (creditQ.data?.customers ?? []).filter((c) => c.balance > 0).length;
   const [paid, setPaid] = useState("");
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
@@ -97,16 +114,24 @@ export function Pos({
     setOptIn(false);
     setPaid("");
     setError("");
+    setCreditCustomerId(null);
   };
 
+  type SellVars = {
+    method: "cash" | "card" | "instapay" | "credit";
+    creditId: number | null;
+    paidExact: boolean;
+  };
   const create = useMutation({
-    mutationFn: async () =>
+    mutationFn: async (vars: SellVars) =>
       await api.createOrder({
         lines: lines.map((l) => ({ menuItemId: l.item.id, qty: l.qty })),
         orderType,
         discount: discountVal,
-        paymentMethod: payment,
-        paidAmount: payment === "cash" ? paidVal : null,
+        paymentMethod: vars.method,
+        creditCustomerId: vars.method === "credit" ? vars.creditId : null,
+        paidAmount:
+          vars.method === "cash" ? (paidVal ?? (vars.paidExact ? total : null)) : null,
         cashier,
         source: "cashier",
         customerName: "",
@@ -115,7 +140,11 @@ export function Pos({
         customerPhone: phone.trim(),
         optInOffers: optIn,
       }),
-    onSuccess: (res) => {
+    onSuccess: (res, vars) => {
+      const creditName =
+        vars.method === "credit"
+          ? (creditQ.data?.customers ?? []).find((c) => c.id === vars.creditId)?.name
+          : undefined;
       setReceipt({
         orderId: res.order.id,
         number: res.order.number,
@@ -126,8 +155,9 @@ export function Pos({
         subtotal,
         discount: discountVal,
         total: res.order.total,
-        paymentMethod: payment,
-        paidAmount: payment === "cash" ? paidVal : null,
+        paymentMethod: vars.method,
+        creditCustomerName: creditName,
+        paidAmount: vars.method === "cash" ? (paidVal ?? (vars.paidExact ? total : null)) : null,
         changeDue: res.order.changeDue,
       });
       setShortages(res.shortages);
@@ -145,7 +175,8 @@ export function Pos({
         lines: lines.map((l) => ({ menuItemId: l.item.id, qty: l.qty })),
         orderType: "takeaway",
         discount: 0,
-        paymentMethod: payment,
+        paymentMethod: payment === "credit" ? "cash" : payment,
+        creditCustomerId: null,
         paidAmount: null,
         cashier: "",
         source: "self",
@@ -165,12 +196,113 @@ export function Pos({
     onError: (e) => setError(e instanceof Error ? e.message : "تعذّر إرسال الطلب"),
   });
 
+  const hold = useMutation({
+    mutationFn: async (label: string) => {
+      const snapshot: HeldSnapshot = {
+        lines,
+        discount,
+        discountPct,
+        orderType,
+        note,
+        phone,
+        optIn,
+      };
+      return await api.holdInvoice({
+        tableLabel: label,
+        cartJson: JSON.stringify(snapshot),
+        total,
+        cashier,
+      });
+    },
+    onSuccess: (res) => {
+      setHoldOpen(false);
+      setTableLabel("");
+      clearCart();
+      setPayment("cash");
+      setNotice(`الفاتورة اتعلقت على ترابيزة ${res.tableLabel} ✓ — هتلاقيها في «المعلقة»`);
+      queryClient.invalidateQueries();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "تعذّر تعليق الفاتورة"),
+  });
+
+  const resume = useMutation({
+    mutationFn: async (h: HeldInvoice) => await api.resumeHeldInvoice({ id: h.id, actor: cashier }),
+    onSuccess: (res) => {
+      try {
+        const snap = JSON.parse(res.cartJson) as HeldSnapshot;
+        setCart(new Map(snap.lines.map((l) => [l.item.id, l])));
+        setDiscount(snap.discount ?? "");
+        setDiscountPct(snap.discountPct ?? 0);
+        setOrderType(snap.orderType ?? "dine_in");
+        setNote(snap.note ?? "");
+        setPhone(snap.phone ?? "");
+        setOptIn(!!snap.optIn);
+        setPaid("");
+        setPayment("cash");
+        setCreditCustomerId(null);
+        setError("");
+        setNotice(`فاتورة ترابيزة ${res.tableLabel} رجعت — كمّلها وادفع بـ F12`);
+        setMode("till");
+      } catch {
+        setError("تعذّر استرجاع الفاتورة المعلقة");
+      }
+      queryClient.invalidateQueries();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "تعذّر الاسترجاع"),
+  });
+
+  const pendingSellRef = useRef<SellVars | null>(null);
+  // F12 = open drawer + cash sale of what's on screen.
+  // F9  = park the invoice on a table.
+  const sellCashF12 = () => {
+    if (create.isPending || receipt || pinGate) return;
+    setError("");
+    setNotice("");
+    if (customerMode || lines.length === 0) {
+      void openCashDrawer(cashier, "F12 من غير فاتورة");
+      setNotice("أمر فتح الدرج اتبعت ✓");
+      return;
+    }
+    void openCashDrawer(cashier, `F12 بيع كاش · ${egp(total)}`);
+    setPayment("cash");
+    if (effectivePct > getDiscountThreshold()) {
+      pendingSellRef.current = { method: "cash", creditId: null, paidExact: true };
+      setPinGate(true);
+    } else {
+      create.mutate({ method: "cash", creditId: null, paidExact: true });
+    }
+  };
+  const f12Ref = useRef(sellCashF12);
+  f12Ref.current = sellCashF12;
+  const holdStateRef = useRef({ mode, customerMode, lines: lines.length, receipt: !!receipt });
+  holdStateRef.current = { mode, customerMode, lines: lines.length, receipt: !!receipt };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F12") {
+        e.preventDefault();
+        if (!e.repeat) f12Ref.current();
+      } else if (e.key === "F9") {
+        e.preventDefault();
+        if (e.repeat) return;
+        const st = holdStateRef.current;
+        if (st.mode === "till" && !st.customerMode && st.lines > 0 && !st.receipt) {
+          setError("");
+          setHoldOpen(true);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const chip = chipCls;
 
   const allModes: { key: PosMode; label: string; badge?: number }[] = [
     { key: "till", label: "بيع" },
     { key: "queue", label: "الطلبات", badge: newCount },
     { key: "display", label: "شاشة الاستلام", badge: queueCount },
+    { key: "held", label: "المعلقة F9", badge: heldCount },
+    { key: "credit", label: "الآجل", badge: creditDueCount },
   ];
   const modes = allModes.filter((m) => !allowedModes || allowedModes.includes(m.key));
   const modeBar = (
@@ -197,10 +329,34 @@ export function Pos({
 
   if (mode === "queue") return (<div>{modeBar}<Queue actor={cashier} /></div>);
   if (mode === "display") return (<div>{modeBar}<PickupDisplay /></div>);
+  if (mode === "held")
+    return (
+      <div>
+        {modeBar}
+        {notice && (
+          <div className="mx-auto mb-3 max-w-3xl">
+            <Notice text={notice} tone="success" />
+          </div>
+        )}
+        <HeldInvoices actor={cashier} cartBusy={lines.length > 0} onResume={(h) => resume.mutate(h)} />
+      </div>
+    );
+  if (mode === "credit")
+    return (
+      <div>
+        {modeBar}
+        <CreditCustomers actor={cashier} />
+      </div>
+    );
 
   return (
     <div>
       {modeBar}
+      {notice && (
+        <div className="mb-3">
+          <Notice text={notice} tone="success" />
+        </div>
+      )}
     <div className="lg:grid lg:grid-cols-[1fr_380px] lg:items-start lg:gap-4">
       <ItemGrid cart={cart} onAdd={add} staff={!customerMode} actor={cashier} />
 
@@ -247,13 +403,42 @@ export function Pos({
           )}
 
           <div className="mt-3 space-y-3 border-t border-[var(--border)] pt-3">
-            <div className="grid grid-cols-3 gap-2" role="group" aria-label="طريقة الدفع">
-              {([["cash", "نقدي"], ["card", "بطاقة"], ["instapay", "إنستاباي"]] as const).map(([v, label]) => (
+            <div className={`grid gap-2 ${customerMode ? "grid-cols-3" : "grid-cols-4"}`} role="group" aria-label="طريقة الدفع">
+              {(
+                customerMode
+                  ? ([["cash", "نقدي"], ["card", "بطاقة"], ["instapay", "إنستاباي"]] as const)
+                  : ([["cash", "نقدي"], ["card", "بطاقة"], ["instapay", "إنستاباي"], ["credit", "آجل"]] as const)
+              ).map(([v, label]) => (
                 <button key={v} type="button" aria-pressed={payment === v} onClick={() => setPayment(v)} className={chip(payment === v)}>
                   {label}
                 </button>
               ))}
             </div>
+            {!customerMode && payment === "credit" && (
+              <div>
+                <span className="mb-1 block text-base text-[var(--dim)]">آجل على مين؟</span>
+                {(creditQ.data?.customers ?? []).length === 0 ? (
+                  <button type="button" className={`${btnGhost} w-full`} onClick={() => setMode("credit")}>
+                    لسه مفيش عملاء آجل — ضيف عميل من «الآجل»
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {(creditQ.data?.customers ?? []).map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        aria-pressed={creditCustomerId === c.id}
+                        onClick={() => setCreditCustomerId(c.id)}
+                        className={chip(creditCustomerId === c.id)}
+                      >
+                        {c.name}
+                        {c.balance > 0 && <span className="num mr-1 text-base">({egp(c.balance)})</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {payment === "cash" && !customerMode && lines.length > 0 && (
               <Field label="العميل دفع كام؟ (جنيه)">
                 <input {...FIELDS.createOrder.paidAmount} className={inputCls} inputMode="decimal" placeholder="0" value={paid} onChange={(e) => setPaid(e.target.value)} />
@@ -318,15 +503,59 @@ export function Pos({
               <button
                 type="button"
                 className={`${btnGold} min-h-16 w-full text-2xl`}
-                disabled={lines.length === 0 || create.isPending}
+                disabled={
+                  lines.length === 0 ||
+                  create.isPending ||
+                  (payment === "credit" && creditCustomerId == null)
+                }
                 onClick={() => {
                   setError("");
-                  if (effectivePct > getDiscountThreshold()) setPinGate(true);
-                  else create.mutate();
+                  setNotice("");
+                  const vars = {
+                    method: payment,
+                    creditId: creditCustomerId,
+                    paidExact: false,
+                  } as const;
+                  if (effectivePct > getDiscountThreshold()) {
+                    pendingSellRef.current = { ...vars };
+                    setPinGate(true);
+                  } else create.mutate({ ...vars });
                 }}
               >
-                {create.isPending ? "جارٍ الحفظ…" : `بيع · ${egp(total)}`}
+                {create.isPending
+                  ? "جارٍ الحفظ…"
+                  : payment === "credit"
+                    ? `سجّل آجل · ${egp(total)}`
+                    : `بيع · ${egp(total)}`}
               </button>
+            )}
+            {!customerMode && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  className={`${btnGhost} min-h-14 text-lg font-bold`}
+                  onClick={sellCashF12}
+                >
+                  افتح الدرج <span className="num">F12</span>
+                </button>
+                <button
+                  type="button"
+                  className={`${btnGhost} min-h-14 text-lg font-bold`}
+                  disabled={lines.length === 0}
+                  onClick={() => {
+                    setError("");
+                    setHoldOpen(true);
+                  }}
+                >
+                  علّق على ترابيزة <span className="num">F9</span>
+                </button>
+              </div>
+            )}
+            {!customerMode && (
+              <p className="text-center text-base text-[var(--dim)]">
+                <span className="num font-bold">F12</span> درج + كاش على طول ·{" "}
+                <span className="num font-bold">F9</span> تعليق على ترابيزة
+              </p>
             )}
 
             {!customerMode && (
@@ -396,11 +625,62 @@ export function Pos({
         </div>
       )}
 
+      {holdOpen && (
+        <Modal label="تعليق الفاتورة على ترابيزة" onClose={() => setHoldOpen(false)}>
+          <p className="mb-3 text-lg">
+            الفاتورة <strong className="num">{egp(total)}</strong> هتتعلق وتقدر تكمّلها بعدين من «المعلقة».
+          </p>
+          <div className="mb-3 grid grid-cols-4 gap-2" role="group" aria-label="رقم الترابيزة">
+            {["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"].map((n) => (
+              <button
+                key={n}
+                type="button"
+                aria-pressed={tableLabel === n}
+                onClick={() => setTableLabel(n)}
+                className={`${chip(tableLabel === n)} num min-h-14 text-2xl font-extrabold`}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          <Field label="أو اكتب رقم / اسم الترابيزة">
+            <input
+              className={inputCls}
+              autoFocus
+              placeholder="مثال: 5"
+              value={tableLabel}
+              onChange={(e) => setTableLabel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && tableLabel.trim() && !hold.isPending) hold.mutate(tableLabel.trim());
+              }}
+            />
+          </Field>
+          {error && (
+            <div className="mt-3">
+              <Notice text={error} tone="error" />
+            </div>
+          )}
+          <button
+            type="button"
+            className={`${btnGold} mt-4 min-h-16 w-full text-2xl`}
+            disabled={!tableLabel.trim() || hold.isPending}
+            onClick={() => hold.mutate(tableLabel.trim())}
+          >
+            {hold.isPending ? "جارٍ التعليق…" : "علّق الفاتورة"}
+          </button>
+        </Modal>
+      )}
       {pinGate && (
         <ManagerPinModal
           title="خصم كبير"
           onClose={() => setPinGate(false)}
-          onOk={() => { setPinGate(false); create.mutate(); }}
+          onOk={() => {
+            setPinGate(false);
+            create.mutate(
+              pendingSellRef.current ?? { method: payment, creditId: creditCustomerId, paidExact: false },
+            );
+            pendingSellRef.current = null;
+          }}
         />
       )}
       {receipt && (

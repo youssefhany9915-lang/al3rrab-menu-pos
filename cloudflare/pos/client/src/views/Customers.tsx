@@ -4,28 +4,19 @@ import { api } from "../api";
 import { dateTimeLabel, egp } from "../lib";
 import { Card, Field, LoadError, Loading, Modal, Notice, SectionTitle, btnGhost, btnGold, inputCls } from "../components";
 
-/** sms: link — opens the device's normal Messages app with numbers + text
- *  prefilled. Explicit tap only; nothing is sent automatically. Multiple
- *  recipients are comma-separated (iOS/Android both accept this in the
- *  Messages app, though very long lists may be truncated by the device /
- *  carrier — batches of ~20 are safest). */
-function smsLink(phones: string[], text: string): string {
-  const nums = phones.map((p) => p.replace(/[^0-9+]/g, "")).filter(Boolean);
-  return `sms:${nums.join(",")}?&body=${encodeURIComponent(text)}`;
-}
-
 const digits = (s: string) =>
   s.replace(/[٠-٩]/g, (c) => String("٠١٢٣٤٥٦٧٨٩".indexOf(c))).replace(/[^0-9]/g, "");
 
 /** Loyalty card customers: stamps (5 = 6th cup free by default), search by
- *  phone, select-all / individual selection for a group SMS, redeem, edit
- *  stamps, manual phone verification, manager settings. */
+ *  phone, select-all / individual selection for a free Web Push offer
+ *  notification, redeem, edit stamps, manual verification, settings. */
 export function Customers({ actor = "", managerPin = "" }: { actor?: string; managerPin?: string }) {
   const queryClient = useQueryClient();
   const q = useQuery({ queryKey: ["customers"], queryFn: () => api.listCustomers({}), refetchInterval: 5000 });
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState("أهلًا بيك في العرّاب ☕ عندنا عرض خاص ليك النهاردة، تعالى جرّبه!");
+  const [pushTitle, setPushTitle] = useState("عرض من العرّاب ☕");
   const [openId, setOpenId] = useState<number | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
   const [editStamps, setEditStamps] = useState("");
@@ -54,17 +45,17 @@ export function Customers({ actor = "", managerPin = "" }: { actor?: string; man
     mutationFn: async (a: { id: number; verified: boolean }) => await api.setCustomerVerified({ ...a, actor }),
     onSuccess: invalidate, onError: onErr,
   });
-  const bulkSms = useMutation({
+  const bulkPush = useMutation({
     mutationFn: async () =>
-      await api.sendBulkSms({
+      await api.sendPushOffer({
         customerIds: selectedCustomers.map((c) => c.id),
+        title: pushTitle.trim() || "عرض من العرّاب ☕",
         text: msg.trim(),
         actor,
+        managerPin,
       }),
     onSuccess: (r) => {
-      setNotice(
-        `اتبعتت ${r.sent} رسالة ✓ التكلفة التقديرية ${r.costEstimate} جنيه${r.failed ? ` · فشل ${r.failed}` : ""}`,
-      );
+      setNotice(`اتبعت الإشعار لـ${r.sent} جهاز ✓ مجانًا${r.failed ? ` · فشل ${r.failed}` : ""}`);
       invalidate();
     },
     onError: onErr,
@@ -89,9 +80,9 @@ export function Customers({ actor = "", managerPin = "" }: { actor?: string; man
       (c) => (needle && digits(c.phone).includes(needle)) || c.name.includes(search.trim()),
     );
   }, [customers, search]);
-  // Only customers who agreed to offers can be messaged.
-  const selectable = filtered.filter((c) => c.optInOffers);
-  const selectedCustomers = customers.filter((c) => selected.has(c.id) && c.optInOffers);
+  // Only customers who enabled site notifications can receive a push offer.
+  const selectable = filtered.filter((c) => c.hasPush);
+  const selectedCustomers = customers.filter((c) => selected.has(c.id) && c.hasPush);
   const allSelected = selectable.length > 0 && selectable.every((c) => selected.has(c.id));
 
   const toggle = (id: number) =>
@@ -138,7 +129,7 @@ export function Customers({ actor = "", managerPin = "" }: { actor?: string; man
             </button>
             <span className="text-base text-[var(--dim)]">
               محدد: <strong className="num text-[var(--text)]">{selectedCustomers.length}</strong>
-              {" "}(الرسائل للموافقين على العروض بس)
+              {" "}(الإشعارات للمفعّلين إشعارات الموقع بس 🔔)
             </span>
           </div>
 
@@ -148,9 +139,12 @@ export function Customers({ actor = "", managerPin = "" }: { actor?: string; man
                 <div className="flex flex-wrap items-center gap-2">
                   <input type="checkbox" aria-label={`تحديد ${c.name || c.phone}`}
                     className="h-7 w-7 shrink-0" checked={selected.has(c.id)}
-                    disabled={!c.optInOffers} onChange={() => toggle(c.id)} />
+                    disabled={!c.hasPush} onChange={() => toggle(c.id)} />
                   <span className="flex-1 text-lg font-bold">
                     {c.name || "عميل"} <span className="num text-base font-normal text-[var(--dim)]">{c.phone}</span>
+                    {c.hasPush && (
+                      <span className="mr-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-sm font-bold text-[var(--accent)]">🔔 إشعارات</span>
+                    )}
                     {c.phoneVerified
                       ? <span className="mr-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-sm font-bold text-[var(--good)]">متفعّل ✓</span>
                       : <span className="mr-2 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-sm font-bold text-[var(--danger)]">مش متفعّل</span>}
@@ -194,9 +188,6 @@ export function Customers({ actor = "", managerPin = "" }: { actor?: string; man
                     onClick={() => setOptIn.mutate({ id: c.id, optIn: !c.optInOffers })}>
                     {c.optInOffers ? "موافق على العروض ✓" : "مش موافق على العروض"}
                   </button>
-                  {c.optInOffers && (
-                    <a className={btnGhost} href={smsLink([c.phone], msg)}>ابعت SMS</a>
-                  )}
                   <button type="button" className={btnGhost} onClick={() => setOpenId(openId === c.id ? null : c.id)}>
                     سجل الطلبات
                   </button>
@@ -231,64 +222,46 @@ export function Customers({ actor = "", managerPin = "" }: { actor?: string; man
           {filtered.length === 0 && <p className="py-3 text-lg text-[var(--dim)]">مفيش عميل بالرقم ده.</p>}
 
           <div className="mt-4 border-t border-[var(--border)] pt-4">
-            <SectionTitle ar="رسالة SMS للمحددين" />
-            <Field label="نص الرسالة (قابل للتعديل)">
-              <textarea aria-label="نص الرسالة" className={inputCls} rows={3} value={msg}
+            <SectionTitle ar="إشعار عرض من الموقع للمحددين 🔔" />
+            <p className="mb-3 text-base text-[var(--dim)]">
+              إشعارات مجانية تمامًا من موقع المنيو — من غير SMS ومن غير تكلفة. بتوصل بس للعملاء
+              اللي فعّلوا الإشعارات من المنيو (علامة 🔔 جنب اسمهم)، حتى والموقع مقفول.
+            </p>
+            <Field label="عنوان الإشعار">
+              <input className={inputCls} value={pushTitle}
+                onChange={(e) => setPushTitle(e.target.value)} />
+            </Field>
+            <Field label="نص الإشعار (قابل للتعديل)">
+              <textarea aria-label="نص الإشعار" className={inputCls} rows={3} value={msg}
                 onChange={(e) => setMsg(e.target.value)} />
             </Field>
-            {(() => {
-              const unicode = /[^\x00-\x7F]/.test(msg);
-              const segments = Math.max(
-                1,
-                Math.ceil(msg.length / (unicode ? (msg.length <= 70 ? 70 : 67) : msg.length <= 160 ? 160 : 153)),
-              );
-              const per = q.data?.smsCostPerMessage ?? 0.3;
-              const cost = Math.round(selectedCustomers.length * segments * per * 100) / 100;
-              const configured = !!q.data?.smsConfigured;
-              return (
-                <>
-                  <p className="mt-2 text-base text-[var(--dim)]">
-                    المحددين: <strong className="num">{selectedCustomers.length}</strong> عميل · الرسالة{" "}
-                    <strong className="num">{segments}</strong> جزء · التكلفة التقديرية عبر الخدمة المدفوعة:{" "}
-                    <strong className="num">{cost}</strong> جنيه (
-                    <span className="num">{per}</span> جنيه للجزء)
-                  </p>
-                  {!configured && (
-                    <p className="mt-1 text-base font-bold text-[var(--danger)]">
-                      خدمة SMS المدفوعة لسه مش مربوطة — أول ما يتحط مفتاح المزود في إعدادات السيرفر الزرار هيشتغل.
-                      لحد وقتها استخدم الإرسال المجاني من جهازك تحت.
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    className={`${btnGold} mt-3 w-full`}
-                    disabled={!configured || bulkSms.isPending || selectedCustomers.length === 0 || !msg.trim()}
-                    onClick={() => {
-                      setError("");
-                      if (
-                        window.confirm(
-                          `هتبعت رسالة لـ${selectedCustomers.length} عميل بتكلفة تقديرية ${cost} جنيه. متأكد؟`,
-                        )
-                      )
-                        bulkSms.mutate();
-                    }}
-                  >
-                    {bulkSms.isPending
-                      ? "جارٍ الإرسال…"
-                      : `ابعت جماعي عبر خدمة SMS (مدفوع) لـ${selectedCustomers.length} عميل`}
-                  </button>
-                </>
-              );
-            })()}
-            <p className="mt-3 text-base text-[var(--dim)]">
-              البديل المجاني: الزرار اللي تحت بيفتح تطبيق الرسايل العادية على جهازك بالأرقام والنص جاهزين،
-              وإنت تدوس إرسال بنفسك. لو المحددين كتير، الأأمن تبعت على دفعات حوالي ٢٠ رقم.
+            <p className="mt-2 text-base text-[var(--dim)]">
+              المحددين: <strong className="num">{selectedCustomers.length}</strong> عميل مفعّل الإشعارات ·
+              التكلفة: <strong>مجانًا</strong>
             </p>
-            <a className={`${btnGhost} mt-2 w-full text-center ${selectedCustomers.length === 0 || !msg.trim() ? "pointer-events-none opacity-50" : ""}`}
-              href={smsLink(selectedCustomers.map((c) => c.phone), msg)}
-              aria-disabled={selectedCustomers.length === 0 || !msg.trim()}>
-              ابعت مجانًا من جهازي لـ<span className="num">{selectedCustomers.length}</span> عميل محدد
-            </a>
+            {!managerPin && (
+              <p className="mt-1 text-base font-bold text-[var(--danger)]">
+                إرسال إشعارات العروض للمدير بس — سجّل دخول برمز مدير عشان تبعت.
+              </p>
+            )}
+            <button
+              type="button"
+              className={`${btnGold} mt-3 w-full`}
+              disabled={!managerPin || bulkPush.isPending || selectedCustomers.length === 0 || !msg.trim()}
+              onClick={() => {
+                setError("");
+                if (
+                  window.confirm(
+                    `هتبعت إشعار مجاني لـ${selectedCustomers.length} عميل: «${msg.trim()}». متأكد؟`,
+                  )
+                )
+                  bulkPush.mutate();
+              }}
+            >
+              {bulkPush.isPending
+                ? "جارٍ الإرسال…"
+                : `ابعت إشعار مجاني لـ${selectedCustomers.length} عميل محدد 🔔`}
+            </button>
           </div>
         </>
       )}

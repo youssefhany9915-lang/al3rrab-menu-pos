@@ -283,3 +283,29 @@ export const creditTransactions = sqliteTable("credit_transactions", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+// Web Push (free, from the menu site): one row per browser subscription,
+// linked to the customer's phone / loyalty customer / latest order.
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  phone: text("phone").notNull().default(""),
+  customerId: integer("customer_id"),
+  orderId: integer("order_id"),
+  userAgent: text("user_agent").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Single-row VAPID keypair for Web Push (generated once by the server).
+export const pushSettings = sqliteTable("push_settings", {
+  id: integer("id").primaryKey(),
+  vapidPublic: text("vapid_public").notNull(),
+  vapidPrivateJwk: text("vapid_private_jwk").notNull(),
+});

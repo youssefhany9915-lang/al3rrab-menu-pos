@@ -4,7 +4,14 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
-<link rel="icon" href="data:," />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<meta name="theme-color" content="#101a13" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="العرّاب" />
+<link rel="apple-touch-icon" href="/img/00.jpg" />
 <title>العرّاب AL3RRAB — القائمة · Menu</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -318,6 +325,12 @@ html,body{width:100%;max-width:100%;overflow-x:clip}
 #verifyMsg{text-align:center;font-size:13px;margin:4px 0;line-height:1.5}
 .loy-opt{display:flex;gap:8px;align-items:center;justify-content:center;font-size:14px;margin:8px 0}
 .loy-opt input{width:20px;height:20px;flex:0 0 auto}
+.os-push{margin-top:18px;border:1px solid var(--gold-dim);background:rgba(26,41,31,.55);border-radius:18px;padding:16px}
+.os-push b{font-family:var(--head);font-size:18px;display:block;line-height:1.7}
+.os-push span{color:var(--muted);font-size:14px;line-height:1.8;display:block}
+.os-push .push-btn{margin-top:12px;width:100%;background:var(--gold);color:#17220f;border:none;border-radius:14px;padding:14px;min-height:52px;font-family:var(--head);font-weight:900;font-size:16px}
+.os-push .push-btn:active{transform:scale(.98)}
+.os-push .push-later{margin-top:6px;background:none;border:none;color:var(--muted);font-size:14px;padding:10px 16px;min-height:44px}
 </style>
 </head>
 <body>
@@ -394,6 +407,7 @@ html,body{width:100%;max-width:100%;overflow-x:clip}
    <div class="os-stage"><div class="os-dot"></div><div class="os-label">جاهز للاستلام</div></div>
   </div>
   <div class="os-loyalty" id="osLoyalty" style="display:none"></div>
+  <div class="os-push" id="osPush" style="display:none"></div>
   <div class="os-note" id="osNote"><b>ابقَ في هذه الصفحة، ستتحدّث تلقائياً</b><span>وسننبّهك هنا فور جاهزية طلبك</span></div>
   <button class="os-browse" id="osBrowse">تصفّح القائمة · Browse the Menu</button>
  </div>
@@ -896,7 +910,7 @@ function osStart(id,number){
  osOrder={id:id,number:number}; osPrev=null; osFinished=false;
  try{localStorage.setItem(OS_KEY,JSON.stringify({id:id,number:number,ts:Date.now()}))}catch(e){}
  osEl('osNum').textContent=number; osRender('new'); osShow();
- osPoll(); osStop(); osTimer=setInterval(osPoll,5000);
+ osPoll(); osStop(); osTimer=setInterval(osPoll,5000); renderPushCard();
 }
 osEl('osBrowse').addEventListener('click',osHide);
 osEl('orderPill').addEventListener('click',osShow);
@@ -904,12 +918,71 @@ osEl('orderPill').addEventListener('click',osShow);
  try{
   var saved=JSON.parse(localStorage.getItem(OS_KEY)||'null');
   if(saved&&saved.id&&Date.now()-(saved.ts||0)<4*60*60*1000){
-   osOrder={id:saved.id,number:saved.number}; osFinished=false;
+   osOrder={id:saved.id,number:saved.number}; osFinished=false; try{osPhone=localStorage.getItem('al3rrab_phone')||''}catch(e){}
    osEl('osNum').textContent=saved.number; osRender('new'); osShow();
-   osPoll(); osTimer=setInterval(osPoll,5000);
+   osPoll(); osTimer=setInterval(osPoll,5000); renderPushCard();
   }else if(saved){localStorage.removeItem(OS_KEY)}
  }catch(e){}
 })();
+
+/* ===== free Web Push notifications (order ready / loyalty / offers) ===== */
+var osPhone='';
+function pushSupported(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window}
+function isIos(){return /iphone|ipad|ipod/i.test(navigator.userAgent)}
+function isStandalone(){return window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true}
+function urlB64ToU8(b64){var pad='='.repeat((4-b64.length%4)%4);var raw=atob((b64+pad).replace(/-/g,'+').replace(/_/g,'/'));var out=new Uint8Array(raw.length);for(var i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);return out}
+async function ensurePush(phone,orderId){
+ if(!pushSupported()||Notification.permission!=='granted')return false;
+ try{
+  var reg=await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  var sub=await reg.pushManager.getSubscription();
+  if(!sub){
+   var k=await posAction('getPushPublicKey',{});
+   sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlB64ToU8(k.publicKey)});
+  }
+  var j=sub.toJSON();
+  await posAction('subscribePush',{endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth,
+   phone:phone||osPhone||(function(){try{return localStorage.getItem('al3rrab_phone')||''}catch(e){return ''}})(),
+   orderId:orderId||(osOrder?osOrder.id:null),userAgent:navigator.userAgent.slice(0,200)});
+  return true;
+ }catch(e){return false}
+}
+function renderPushCard(){
+ var box=osEl('osPush'); if(!box)return;
+ if(isIos()&&!isStandalone()){
+  box.innerHTML='<b>عايز إشعار لما طلبك يجهز؟ 🔔</b><span>على آيفون: دوس زر المشاركة ثم «إضافة إلى الشاشة الرئيسية»، وافتح العرّاب من الأيقونة وفعّل الإشعارات من هنا. مجانية.</span>';
+  box.style.display='block';return;
+ }
+ if(!pushSupported()){box.style.display='none';return}
+ if(Notification.permission==='granted'){
+  box.innerHTML='<b>الإشعارات شغالة ✓</b><span>هنبعتلك إشعار لما طلبك يجهز، ولما كارت اللويالتي يكمل، وعروض العرّاب.</span>';
+  box.style.display='block';
+  ensurePush(osPhone,osOrder?osOrder.id:null);
+  return;
+ }
+ if(Notification.permission==='denied'){
+  box.innerHTML='<b>الإشعارات مقفولة</b><span>فعّلها من إعدادات المتصفح لموقع العرّاب عشان يوصلك إشعار جاهزية طلبك.</span>';
+  box.style.display='block';return;
+ }
+ try{if(localStorage.getItem('al3rrab_push_later')==='1'){box.style.display='none';return}}catch(e){}
+ box.innerHTML='<b>عايز إشعار لما طلبك يجهز؟ 🔔</b><span>إشعارات مجانية من الموقع: طلبك جاهز، كارت اللويالتي كمل، وعروض العرّاب.</span>'
+  +'<button class="push-btn" id="pushEnableBtn">فعّل الإشعارات</button>'
+  +'<button class="push-later" id="pushLaterBtn">مش دلوقتي</button>';
+ box.style.display='block';
+ osEl('pushEnableBtn').addEventListener('click',async function(){
+  this.disabled=true;this.textContent='جارٍ التفعيل…';
+  try{
+   var perm=await Notification.requestPermission();
+   if(perm==='granted'){await ensurePush(osPhone,osOrder?osOrder.id:null);toast('الإشعارات اتفعّلت ✓')}
+  }catch(e){}
+  renderPushCard();
+ });
+ osEl('pushLaterBtn').addEventListener('click',function(){
+  try{localStorage.setItem('al3rrab_push_later','1')}catch(e){}
+  box.style.display='none';
+ });
+}
 function posBase(){return (window.AL3RRAB_POS_URL||'').replace(/\/$/,'')}
 async function posAction(action,args){var r=await fetch(posBase()+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:action,args:args})});var j=await r.json();if(!r.ok)throw new Error(j.error||'حصلت مشكلة');return j}
 function custPhoneVal(){var el=document.getElementById('custPhone');return el?el.value.trim():''}
@@ -940,7 +1013,8 @@ var byEn={};gm.items.forEach(function(i){byEn[i.nameEn.toLowerCase()]=i.id});byE
 var lines=cart.map(function(c){var id=byEn[(c.item.en||'').toLowerCase()];if(!id)throw new Error('صنف غير موجود في الكاشير: '+c.item.ar);return{menuItemId:id,qty:c.qty}});
 var r=await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'createOrder',args:{lines:lines,orderType:'takeaway',paymentMethod:'cash',source:'self',customerName:(document.getElementById('custName')||{}).value||'',customerPhone:custPhoneVal(),optInOffers:!!(document.getElementById('custOptIn')||{}).checked}})});
 var j=await r.json();if(!r.ok)throw new Error(j.error||'تعذر إرسال الطلب');
-try{if(custPhoneVal())localStorage.setItem('al3rrab_phone',custPhoneVal())}catch(e){} osAnimateStamp=!!(j.loyalty&&j.loyalty.verified); osLastStamps=j.loyalty?j.loyalty.stamps-1:null; cart=[];updateCartBar();closeSheets();osStart(j.order.id,j.order.number); osLoyaltyRender(j.loyalty,j.firstOrderDiscount||0,j.order.total);
+try{if(custPhoneVal())localStorage.setItem('al3rrab_phone',custPhoneVal())}catch(e){} osAnimateStamp=!!(j.loyalty&&j.loyalty.verified); osLastStamps=j.loyalty?j.loyalty.stamps-1:null; osPhone=custPhoneVal(); cart=[];updateCartBar();closeSheets();osStart(j.order.id,j.order.number); osLoyaltyRender(j.loyalty,j.firstOrderDiscount||0,j.order.total);
 }catch(err){toast('تعذّر إرسال الطلب، حاول مرة أخرى أو اطلب من الكاونتر')}e.target.disabled=false;e.target.textContent='إرسال الطلب · Send Order';});
+try{if(pushSupported()&&Notification.permission==='granted')ensurePush('',null)}catch(e){}
 </script></body>
 </html>

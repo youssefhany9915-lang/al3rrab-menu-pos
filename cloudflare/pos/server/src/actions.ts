@@ -6,6 +6,7 @@ import { defineAction, z, type ActionsModule, type Ctx } from "./shims";
 import { and, asc, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
+import { b64urlDecode, sendPushToSubs, vapidKeys } from "./push";
 
 const CAIRO = "Africa/Cairo";
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -550,6 +551,51 @@ async function creditLatestOrderOnVerify(
   return stamps;
 }
 
+
+// --- Web Push notifications (free, from the menu site) ----------------------
+
+async function pushSubsForPhone(ctx: Ctx, phone: string, orderId?: number) {
+  const db = ctx.db<typeof schema>();
+  const all = await db.select().from(schema.pushSubscriptions);
+  return all.filter(
+    (sub) => (phone && sub.phone === phone) || (orderId != null && sub.orderId === orderId),
+  );
+}
+
+/** Best-effort: a push failure must never break selling / prep flow. */
+async function notifyOrderReady(ctx: Ctx, order: typeof schema.orders.$inferSelect) {
+  try {
+    const subs = await pushSubsForPhone(ctx, order.customerPhone, order.id);
+    await sendPushToSubs(
+      ctx,
+      subs,
+      {
+        title: "طلبك جاهز للاستلام ☕",
+        body: `طلبك رقم ${order.number} جاهز — تفضّل للكاونتر في العرّاب`,
+        url: "https://al3rrab.pages.dev/",
+        tag: `order-${order.id}`,
+      },
+      "high",
+    );
+  } catch { /* ignore */ }
+}
+
+async function notifyLoyaltyComplete(
+  ctx: Ctx,
+  phone: string,
+  rewardText: string,
+) {
+  try {
+    const subs = await pushSubsForPhone(ctx, phone);
+    await sendPushToSubs(ctx, subs, {
+      title: "كارت اللويالتي كمل 🎉",
+      body: `${rewardText} — اطلبه من الكاونتر في العرّاب`,
+      url: "https://al3rrab.pages.dev/",
+      tag: "loyalty-complete",
+    });
+  } catch { /* ignore */ }
+}
+
 // --- Actions -----------------------------------------------------------------
 
 export const Actions = {
@@ -967,6 +1013,10 @@ export const Actions = {
         }
         if (cust) {
           if (verified) {
+            const stampsBefore = cust.loyaltyStamps - 1;
+            if (stampsBefore < settings.stampsNeeded && cust.loyaltyStamps >= settings.stampsNeeded) {
+              await notifyLoyaltyComplete(ctx, phone, settings.rewardText);
+            }
             await db.insert(schema.loyaltyEvents).values({
               customerId: cust.id,
               orderId: order.id,
@@ -1236,10 +1286,14 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       const db = ctx.db<typeof schema>();
+      const [before] = await db.select().from(schema.orders).where(eq(schema.orders.id, args.id));
       await db
         .update(schema.orders)
         .set({ prepStatus: args.prepStatus })
         .where(eq(schema.orders.id, args.id));
+      if (before && args.prepStatus === "ready" && before.prepStatus !== "ready") {
+        await notifyOrderReady(ctx, before);
+      }
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -1768,6 +1822,7 @@ export const Actions = {
           rewardReady: z.boolean(),
           phoneVerified: z.boolean(),
           verifyCode: z.string(),
+          hasPush: z.boolean(),
           points: z.number(),
           ordersCount: z.number(),
           totalSpent: z.number(),
@@ -1793,6 +1848,11 @@ export const Actions = {
         .orderBy(desc(schema.orders.id));
       const withLines = await ordersWithLines(ctx, paid);
       const settings = await loyaltySettingsRow(ctx);
+      const pushSubs = await db.select().from(schema.pushSubscriptions);
+      const pushPhones = new Set(pushSubs.map((sub) => sub.phone).filter(Boolean));
+      const pushCustomerIds = new Set(
+        pushSubs.map((sub) => sub.customerId).filter((id): id is number => id != null),
+      );
       return {
         settings: { stampsNeeded: settings.stampsNeeded, rewardText: settings.rewardText },
         smsConfigured: smsConfigured(ctx),
@@ -1816,6 +1876,7 @@ export const Actions = {
               c.verifyExpiresAt.getTime() < Date.now()
                 ? ""
                 : c.verifyCodePlain,
+            hasPush: pushPhones.has(c.phone) || pushCustomerIds.has(c.id),
             points: Math.floor(totalSpent / 10),
             ordersCount: mine.length,
             totalSpent,
@@ -2016,6 +2077,10 @@ export const Actions = {
         .set({ phoneVerified: 1, verifyCodeHash: "", verifyCodePlain: "", verifyAttempts: 0 })
         .where(eq(schema.customers.id, cust.id));
       const stamps = await creditLatestOrderOnVerify(ctx, cust);
+      const settings = await loyaltySettingsRow(ctx);
+      if (cust.loyaltyStamps < settings.stampsNeeded && stamps >= settings.stampsNeeded) {
+        await notifyLoyaltyComplete(ctx, phone, settings.rewardText);
+      }
       await audit(ctx, cust.name || phone, "تفعيل رقم لويالتي", phone);
       ctx.invalidateQueries();
       return { ok: true as const, loyalty: loyaltyView(stamps, await loyaltySettingsRow(ctx), true) };
@@ -2039,7 +2104,13 @@ export const Actions = {
         .update(schema.customers)
         .set({ phoneVerified: args.verified ? 1 : 0, verifyCodeHash: "", verifyCodePlain: "" })
         .where(eq(schema.customers.id, cust.id));
-      if (args.verified) await creditLatestOrderOnVerify(ctx, cust);
+      if (args.verified) {
+        const stamps = await creditLatestOrderOnVerify(ctx, cust);
+        const settings = await loyaltySettingsRow(ctx);
+        if (cust.loyaltyStamps < settings.stampsNeeded && stamps >= settings.stampsNeeded) {
+          await notifyLoyaltyComplete(ctx, cust.phone, settings.rewardText);
+        }
+      }
       await audit(ctx, args.actor, args.verified ? "تفعيل رقم يدوي" : "إلغاء تفعيل رقم", `${cust.name || cust.phone} · ${cust.phone}`);
       ctx.invalidateQueries();
       return { ok: true };
@@ -2097,6 +2168,144 @@ export const Actions = {
       );
       ctx.invalidateQueries();
       return { sent, failed, segments, costEstimate };
+    },
+  }),
+
+
+  getPushPublicKey: defineAction({
+    description:
+      "Public VAPID key the menu site needs to subscribe a customer browser to free Web Push notifications.",
+    request: z.object({}),
+    response: z.object({ publicKey: z.string() }),
+    async handler(ctx) {
+      const keys = await vapidKeys(ctx);
+      return { publicKey: keys.publicKey };
+    },
+  }),
+
+  subscribePush: defineAction({
+    description:
+      "Registers a customer's browser Web Push subscription from the menu, linked to their phone / loyalty customer / order. Free; used for order-ready, loyalty-complete and offer notifications.",
+    request: z.object({
+      endpoint: z.string().url().max(2000),
+      p256dh: z.string().min(10).max(300),
+      auth: z.string().min(5).max(100),
+      phone: z.string().trim().max(20).default(""),
+      orderId: z.number().int().positive().nullable().default(null),
+      userAgent: z.string().max(300).default(""),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      if (!args.endpoint.startsWith("https://")) throw new Error("اشتراك إشعارات غير صالح");
+      try {
+        if (b64urlDecode(args.p256dh).length !== 65 || b64urlDecode(args.auth).length < 16) {
+          throw new Error("bad keys");
+        }
+      } catch {
+        throw new Error("اشتراك إشعارات غير صالح");
+      }
+      const db = ctx.db<typeof schema>();
+      const phone = normalizePhone(args.phone);
+      let customerId: number | null = null;
+      if (/^01[0-9]{9}$/.test(phone)) {
+        const [cust] = await db
+          .select()
+          .from(schema.customers)
+          .where(eq(schema.customers.phone, phone));
+        customerId = cust?.id ?? null;
+      }
+      const now = new Date();
+      const [existing] = await db
+        .select()
+        .from(schema.pushSubscriptions)
+        .where(eq(schema.pushSubscriptions.endpoint, args.endpoint));
+      if (existing) {
+        await db
+          .update(schema.pushSubscriptions)
+          .set({
+            p256dh: args.p256dh,
+            auth: args.auth,
+            phone: phone || existing.phone,
+            customerId: customerId ?? existing.customerId,
+            orderId: args.orderId ?? existing.orderId,
+            userAgent: args.userAgent || existing.userAgent,
+            lastSeenAt: now,
+          })
+          .where(eq(schema.pushSubscriptions.id, existing.id));
+      } else {
+        await db.insert(schema.pushSubscriptions).values({
+          endpoint: args.endpoint,
+          p256dh: args.p256dh,
+          auth: args.auth,
+          phone,
+          customerId,
+          orderId: args.orderId,
+          userAgent: args.userAgent,
+          lastSeenAt: now,
+        });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  unsubscribePush: defineAction({
+    description: "Removes a browser Web Push subscription (customer turned notifications off).",
+    request: z.object({ endpoint: z.string().url().max(2000) }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.pushSubscriptions)
+        .where(eq(schema.pushSubscriptions.endpoint, args.endpoint));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  sendPushOffer: defineAction({
+    description:
+      "Manager-only: sends a free Web Push offer notification to selected loyalty customers who subscribed to notifications from the menu. Returns sent/failed counts.",
+    request: z.object({
+      customerIds: z.array(z.number().int().positive()).min(1).max(1000),
+      title: z.string().trim().min(1).max(80).default("عرض من العرّاب ☕"),
+      text: z.string().trim().min(1).max(300),
+      actor: z.string().max(60).default(""),
+      managerPin: z.string().max(10).default(""),
+    }),
+    response: z.object({
+      sent: z.number(),
+      failed: z.number(),
+      recipients: z.number(),
+    }),
+    async handler(ctx, args) {
+      await requireManager(ctx, args.managerPin);
+      const db = ctx.db<typeof schema>();
+      const custs = await db.select().from(schema.customers);
+      const targets = custs.filter((c) => args.customerIds.includes(c.id));
+      const phones = new Set(targets.map((c) => c.phone));
+      const ids = new Set(targets.map((c) => c.id));
+      const allSubs = await db.select().from(schema.pushSubscriptions);
+      const subs = allSubs.filter(
+        (sub) => phones.has(sub.phone) || (sub.customerId != null && ids.has(sub.customerId)),
+      );
+      if (subs.length === 0) {
+        throw new Error("المحددين لسه ما فعّلوش إشعارات الموقع من المنيو");
+      }
+      const result = await sendPushToSubs(ctx, subs, {
+        title: args.title,
+        body: args.text,
+        url: "https://al3rrab.pages.dev/",
+        tag: "offer",
+      });
+      await audit(
+        ctx,
+        args.actor,
+        "إشعار عرض من الموقع",
+        `${result.sent} إشعار وصل · ${subs.length} جهاز مشترك${result.failed ? ` · فشل ${result.failed}` : ""} · ${args.text}`,
+      );
+      ctx.invalidateQueries();
+      return { sent: result.sent, failed: result.failed, recipients: subs.length };
     },
   }),
 

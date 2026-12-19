@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#101a13"/>
+  <rect x="28" y="28" width="456" height="456" rx="76" fill="none" stroke="#c9a35f" stroke-width="6"/>
+  <text x="256" y="300" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="230" font-weight="700" fill="#e8cd8f">A</text>
+  <text x="256" y="392" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="44" letter-spacing="10" fill="#c9a35f">AL3RRAB</text>
+</svg>

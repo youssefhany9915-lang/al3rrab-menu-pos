@@ -299,7 +299,7 @@ footer{margin-top:56px; border-top:1px solid var(--line); background:var(--bg2);
 .os-loyalty .os-disc{font-family:var(--latin);font-weight:700;font-size:15px;margin:4px 0 12px}
 .os-loyalty .os-prog{font-family:var(--head);font-weight:800;font-size:17px;margin:2px 0 12px}
 .os-loyalty .os-foot{background:#8a8672;color:#fff;font-family:var(--latin);font-weight:700;letter-spacing:.06em;margin:0 -14px;padding:9px;font-size:15px}
-@media (prefers-reduced-motion:reduce){.os-loyalty,.os-cup.stamping .os-stamp,.os-cup.stamping svg{animation:none}}
+.gw-btn{display:block;width:calc(100% - 28px);margin:0 auto 14px;padding:13px;border:0;border-radius:12px;background:#101a13;color:#fff;font-family:var(--head);font-weight:800;font-size:16px;cursor:pointer}.gw-msg{font-size:14px;margin:-6px 14px 12px;color:#6b6752}.wallet-sheet{position:fixed;inset:0;z-index:120;background:rgba(8,14,10,.72);display:flex;align-items:flex-end;justify-content:center}.wallet-card{background:#f7f5ee;color:#4c4a3a;border-radius:22px 22px 0 0;padding:24px 20px 30px;width:100%;max-width:480px;text-align:center}.wallet-card h3{font-family:var(--latin);margin:0 0 6px;font-size:22px}.wallet-card input{width:100%;box-sizing:border-box;padding:13px;margin:8px 0;border:1px solid #cfc9b4;border-radius:12px;font-size:17px;text-align:center}.wallet-card .gw-btn{width:100%;margin:10px 0 0}@media (prefers-reduced-motion:reduce){.os-loyalty,.os-cup.stamping .os-stamp,.os-cup.stamping svg{animation:none}}
 #orderPill.ready{background:var(--gold2); color:#17220f}
 
 /* mobile sheet overflow fix */
@@ -848,6 +848,7 @@ function osLoyaltyRender(loy,discount,total){
   +'<div class="os-prog">'+prog+'</div>'
   +(discount>0?'<div class="os-prog">خصم أول طلب ٢٠٪ اتطبق: −'+discount+' جنيه · الإجمالي '+total+' جنيه</div>':'')
   +'<div class="os-disc" dir="ltr">20% discount on your first order</div>'
+  +(loy.verified&&!/iphone|ipad|ipod/i.test(navigator.userAgent)?'<button class="gw-btn" id="gwAddBtn">أضِف الكارت إلى Google Wallet</button><div class="gw-msg" id="gwMsg"></div>':'')
   +'<div class="os-foot" dir="ltr">al3rrab.eg</div>';
  box.style.display='block';
  if(animate){osAnimateStamp=false}
@@ -893,7 +894,8 @@ async function osPoll(){
   osOrder.number=j.number; osEl('osNum').textContent=j.number;
   var st=j.prepStatus;
   if(st==='ready'&&osPrev&&osPrev!=='ready'){
-   try{if(navigator.vibrate)navigator.vibrate([220,110,220,110,420])}catch(e){}
+   try{if(navigator.vibrate)navigator.vibrate([400,150,400,150,600])}catch(e){}
+   playReadyChime();
    toast('طلبك جاهز للاستلام ✓ رقم '+j.number);
    document.title='✓ طلبك جاهز للاستلام · AL3RRAB';
   }
@@ -927,6 +929,29 @@ osEl('orderPill').addEventListener('click',osShow);
 
 /* ===== free Web Push notifications (order ready / loyalty / offers) ===== */
 var osPhone='';
+var readyAudioCtx=null;
+function unlockReadyChime(){
+ try{
+  var AC=window.AudioContext||window.webkitAudioContext; if(!AC)return;
+  if(!readyAudioCtx)readyAudioCtx=new AC();
+  if(readyAudioCtx.state==='suspended')readyAudioCtx.resume();
+ }catch(e){}
+}
+function playReadyChime(){
+ try{
+  unlockReadyChime(); if(!readyAudioCtx)return;
+  var ctx=readyAudioCtx, t0=ctx.currentTime+0.05;
+  [880,1174.66,880].forEach(function(freq,i){
+   var osc=ctx.createOscillator(), gain=ctx.createGain(), start=t0+i*0.28;
+   osc.type='sine'; osc.frequency.value=freq;
+   gain.gain.setValueAtTime(0.0001,start);
+   gain.gain.exponentialRampToValueAtTime(0.35,start+0.03);
+   gain.gain.exponentialRampToValueAtTime(0.0001,start+0.24);
+   osc.connect(gain); gain.connect(ctx.destination);
+   osc.start(start); osc.stop(start+0.26);
+  });
+ }catch(e){}
+}
 function pushSupported(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window}
 function isIos(){return /iphone|ipad|ipod/i.test(navigator.userAgent)}
 function isStandalone(){return window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true}
@@ -971,6 +996,7 @@ function renderPushCard(){
   +'<button class="push-later" id="pushLaterBtn">مش دلوقتي</button>';
  box.style.display='block';
  osEl('pushEnableBtn').addEventListener('click',async function(){
+  unlockReadyChime();
   this.disabled=true;this.textContent='جارٍ التفعيل…';
   try{
    var perm=await Notification.requestPermission();
@@ -1016,5 +1042,53 @@ var j=await r.json();if(!r.ok)throw new Error(j.error||'تعذر إرسال ال
 try{if(custPhoneVal())localStorage.setItem('al3rrab_phone',custPhoneVal())}catch(e){} osAnimateStamp=!!(j.loyalty&&j.loyalty.verified); osLastStamps=j.loyalty?j.loyalty.stamps-1:null; osPhone=custPhoneVal(); cart=[];updateCartBar();closeSheets();osStart(j.order.id,j.order.number); osLoyaltyRender(j.loyalty,j.firstOrderDiscount||0,j.order.total);
 }catch(err){toast('تعذّر إرسال الطلب، حاول مرة أخرى أو اطلب من الكاونتر')}e.target.disabled=false;e.target.textContent='إرسال الطلب · Send Order';});
 try{if(pushSupported()&&Notification.permission==='granted')ensurePush('',null)}catch(e){}
+
+/* ===== Google Wallet loyalty pass (Android) ===== */
+async function addToGoogleWallet(phone,msgEl,btn){
+ try{
+  if(btn){btn.disabled=true;btn.textContent='جارٍ تجهيز الكارت…'}
+  var j=await posAction('getGoogleWalletLink',{phone:phone});
+  if(j.configured&&j.saveUrl){location.href=j.saveUrl;return}
+  if(msgEl)msgEl.textContent=j.message;
+ }catch(err){if(msgEl)msgEl.textContent=err.message}
+ if(btn){btn.disabled=false;btn.textContent='أضِف الكارت إلى Google Wallet'}
+}
+document.addEventListener('click',function(e){
+ if(e.target.id==='gwAddBtn'){
+  addToGoogleWallet(osPhone||(function(){try{return localStorage.getItem('al3rrab_phone')||''}catch(err){return ''}})(),osEl('gwMsg'),e.target);
+ }
+});
+(function(){
+ if(!/[?&]wallet=1/.test(location.search))return;
+ var wrap=document.createElement('div');wrap.className='wallet-sheet';
+ wrap.innerHTML='<div class="wallet-card"><h3 dir="ltr">AL3RRAB Loyalty</h3>'
+  +'<div>٥ أكواب والسادس مجاناً · خصم ٢٠٪ على أول طلب</div>'
+  +'<input id="wPhone" type="tel" inputmode="tel" dir="ltr" placeholder="رقم التلفون">'
+  +'<button class="gw-btn" id="wCodeBtn">اطلب كود التفعيل من الكاشير</button>'
+  +'<input id="wCode" inputmode="numeric" dir="ltr" placeholder="كود التفعيل" style="display:none">'
+  +'<button class="gw-btn" id="wAddBtn" style="display:none">أضِف الكارت إلى Google Wallet</button>'
+  +'<div class="gw-msg" id="wMsg"></div></div>';
+ document.body.appendChild(wrap);
+ try{wrap.querySelector('#wPhone').value=localStorage.getItem('al3rrab_phone')||''}catch(e){}
+ wrap.querySelector('#wCodeBtn').addEventListener('click',async function(){
+  var phone=wrap.querySelector('#wPhone').value.trim(),msg=wrap.querySelector('#wMsg');
+  if(!phone){msg.textContent='اكتب رقم تلفونك الأول';return}
+  try{localStorage.setItem('al3rrab_phone',phone)}catch(e){}
+  try{
+   var j=await posAction('requestPhoneVerification',{phone:phone,name:'',optInOffers:false});
+   msg.textContent=j.alreadyVerified?'رقمك متفعّل ✓ دوس الزر اللي تحت':j.message;
+   wrap.querySelector('#wCode').style.display=j.alreadyVerified?'none':'block';
+   wrap.querySelector('#wAddBtn').style.display='block';
+  }catch(err){msg.textContent=err.message}
+ });
+ wrap.querySelector('#wAddBtn').addEventListener('click',async function(){
+  var phone=wrap.querySelector('#wPhone').value.trim(),code=wrap.querySelector('#wCode').value.trim(),msg=wrap.querySelector('#wMsg');
+  try{
+   if(code)await posAction('verifyPhoneCode',{phone:phone,code:code});
+   await addToGoogleWallet(phone,msg,this);
+  }catch(err){msg.textContent=err.message}
+ });
+})();
+
 </script></body>
 </html>

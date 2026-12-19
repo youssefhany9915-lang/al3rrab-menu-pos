@@ -7,6 +7,7 @@ import { and, asc, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
 import { b64urlDecode, sendPushToSubs, vapidKeys } from "./push";
+import { gwConfig, saveLink, upsertLoyaltyObject } from "./googleWallet";
 
 const CAIRO = "Africa/Cairo";
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -596,6 +597,22 @@ async function notifyLoyaltyComplete(
   } catch { /* ignore */ }
 }
 
+
+// --- Google Wallet loyalty pass (Android) -----------------------------------
+// Best-effort sync: a Wallet failure must never break selling. No-ops until
+// the GW_* Worker secrets exist (issuer account approved by Google).
+async function syncGoogleWallet(
+  ctx: Ctx,
+  cust: { id: number; phone: string; name: string; loyaltyStamps: number },
+) {
+  try {
+    const cfg = gwConfig(ctx.env);
+    if (!cfg) return;
+    const settings = await loyaltySettingsRow(ctx);
+    await upsertLoyaltyObject(cfg, cust, settings.stampsNeeded, settings.rewardText);
+  } catch { /* ignore */ }
+}
+
 // --- Actions -----------------------------------------------------------------
 
 export const Actions = {
@@ -1027,6 +1044,7 @@ export const Actions = {
             });
           }
           loyalty = loyaltyView(cust.loyaltyStamps, settings, verified);
+          if (verified) await syncGoogleWallet(ctx, cust);
         }
       }
       await audit(
@@ -1207,6 +1225,7 @@ export const Actions = {
               note: args.status === "cancelled" ? `إلغاء طلب #${order.number}` : `استعادة طلب #${order.number}`,
               actor: args.actor,
             });
+            await syncGoogleWallet(ctx, { ...cust, loyaltyStamps: Math.max(0, cust.loyaltyStamps + delta) });
           }
         }
       }
@@ -1959,6 +1978,7 @@ export const Actions = {
           actor: args.actor,
         });
       }
+      await syncGoogleWallet(ctx, { ...cust, loyaltyStamps: args.stamps });
       await audit(ctx, args.actor, "تعديل علامات لويالتي", `${cust.name || cust.phone}: ${cust.loyaltyStamps} ← ${args.stamps}`);
       ctx.invalidateQueries();
       return { ok: true as const, stamps: args.stamps };
@@ -1993,9 +2013,45 @@ export const Actions = {
         note: `صرف مكافأة: ${settings.rewardText}`,
         actor: args.actor,
       });
+      await syncGoogleWallet(ctx, { ...cust, loyaltyStamps: stamps });
       await audit(ctx, args.actor, "صرف مكافأة لويالتي", `${cust.name || cust.phone} · ${settings.rewardText} · باقي ${stamps} علامة`);
       ctx.invalidateQueries();
       return { ok: true as const, stamps, rewardText: settings.rewardText };
+    },
+  }),
+
+  getGoogleWalletLink: defineAction({
+    description:
+      "Returns a signed Add to Google Wallet link for a verified loyalty customer's Android pass, creating/updating the pass with current stamps. configured=false until the Google Wallet issuer secrets are set.",
+    request: z.object({ phone: z.string().trim().max(20) }),
+    response: z.object({
+      configured: z.boolean(),
+      saveUrl: z.string().nullable(),
+      message: z.string(),
+    }),
+    async handler(ctx, args) {
+      const cfg = gwConfig(ctx.env);
+      if (!cfg) {
+        return {
+          configured: false,
+          saveUrl: null,
+          message: "كارت Google Wallet لسه بيجهز — هيشتغل أول ما حساب العرّاب عند Google يتوافق عليه",
+        };
+      }
+      const db = ctx.db<typeof schema>();
+      const phone = normalizePhone(args.phone);
+      const [cust] = await db.select().from(schema.customers).where(eq(schema.customers.phone, phone));
+      if (!cust) throw new Error("الرقم ده مش مسجل — اطلب مرة برقمك الأول");
+      if (cust.phoneVerified !== 1) {
+        throw new Error("فعّل رقمك الأول بكود الكاشير عشان الكارت يتربط بيك");
+      }
+      const settings = await loyaltySettingsRow(ctx);
+      const objectId = await upsertLoyaltyObject(cfg, cust, settings.stampsNeeded, settings.rewardText);
+      return {
+        configured: true,
+        saveUrl: await saveLink(cfg, objectId),
+        message: "دوس الزر وهيتضاف الكارت لمحفظة Google",
+      };
     },
   }),
 

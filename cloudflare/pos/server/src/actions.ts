@@ -416,7 +416,30 @@ async function hashCode(phone: string, code: string): Promise<string> {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function smsConfigured(ctx: Ctx): boolean {
+  return !!(ctx.env?.SMS_PROVIDER_URL || (ctx.env?.SMS_USER && ctx.env?.SMS_PASSWORD));
+}
+
 async function sendSms(ctx: Ctx, phone: string, text: string): Promise<boolean> {
+  // Together / Masr Bokra (Egyptian provider): HTTPS GET with user/password.
+  // Set Worker secrets SMS_USER, SMS_PASSWORD, SMS_SENDER (approved sender name).
+  if (ctx.env?.SMS_USER && ctx.env?.SMS_PASSWORD) {
+    const intl = phone.startsWith("0") ? `2${phone}` : phone;
+    const q = new URLSearchParams({
+      user: ctx.env.SMS_USER,
+      password: ctx.env.SMS_PASSWORD,
+      numbers: intl,
+      sender: ctx.env?.SMS_SENDER ?? "AL3RRAB",
+      message: text,
+      lang: /[^\x00-\x7F]/.test(text) ? "ar" : "en",
+    });
+    const res = await fetch(`https://sms.masrbokra.com/sendsms.php?${q.toString()}`);
+    const body = (await res.text()).trim();
+    if (!res.ok || !(body === "1" || body.startsWith("1:"))) {
+      throw new Error("تعذّر إرسال الرسالة عبر خدمة SMS");
+    }
+    return true;
+  }
   const url = ctx.env?.SMS_PROVIDER_URL;
   if (!url) return false;
   const res = await fetch(url, {
@@ -429,6 +452,102 @@ async function sendSms(ctx: Ctx, phone: string, text: string): Promise<boolean> 
   });
   if (!res.ok) throw new Error("تعذّر إرسال رسالة التحقق — حاول مرة أخرى");
   return true;
+}
+
+function newVerifyCode(): string {
+  return String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
+}
+
+// Free verification: the code is shown to the cashier in the loyalty list,
+// who tells it to the customer at the counter; the customer types it in
+// the menu. No SMS is sent for verification.
+async function ensureVerifyCode(ctx: Ctx, cust: typeof schema.customers.$inferSelect) {
+  const db = ctx.db<typeof schema>();
+  const now = Date.now();
+  if (
+    cust.verifyCodePlain &&
+    cust.verifyExpiresAt &&
+    cust.verifyExpiresAt.getTime() > now
+  ) {
+    return cust.verifyCodePlain;
+  }
+  const code = newVerifyCode();
+  await db
+    .update(schema.customers)
+    .set({
+      verifyCodeHash: await hashCode(cust.phone, code),
+      verifyCodePlain: code,
+      verifyExpiresAt: new Date(now + 30 * 60_000),
+      verifyAttempts: 0,
+      verifyLastSentAt: new Date(now),
+    })
+    .where(eq(schema.customers.id, cust.id));
+  return code;
+}
+
+// When a phone gets verified at pickup, credit the stamp for the customer's
+// latest order (last 24h) that earned none, and apply the 20% first-order
+// discount if that order is still unpaid at the counter.
+async function creditLatestOrderOnVerify(
+  ctx: Ctx,
+  cust: typeof schema.customers.$inferSelect,
+): Promise<number> {
+  const db = ctx.db<typeof schema>();
+  const since = new Date(Date.now() - 24 * 60 * 60_000);
+  const rows = await db
+    .select()
+    .from(schema.orders)
+    .where(
+      and(
+        eq(schema.orders.customerPhone, cust.phone),
+        eq(schema.orders.status, "completed"),
+        gte(schema.orders.createdAt, since),
+      ),
+    )
+    .orderBy(desc(schema.orders.id));
+  const latest = rows[0];
+  if (!latest) return cust.loyaltyStamps;
+  const events = await db
+    .select()
+    .from(schema.loyaltyEvents)
+    .where(
+      and(
+        eq(schema.loyaltyEvents.orderId, latest.id),
+        eq(schema.loyaltyEvents.customerId, cust.id),
+        eq(schema.loyaltyEvents.kind, "earn"),
+      ),
+    );
+  let stamps = cust.loyaltyStamps;
+  if (events.length === 0) {
+    stamps += 1;
+    await db
+      .update(schema.customers)
+      .set({ loyaltyStamps: stamps })
+      .where(eq(schema.customers.id, cust.id));
+    await db.insert(schema.loyaltyEvents).values({
+      customerId: cust.id,
+      orderId: latest.id,
+      delta: 1,
+      kind: "earn",
+      note: `طلب #${latest.number} (بعد التفعيل)`,
+      actor: "عميل",
+    });
+  }
+  if (
+    latest.source === "self" &&
+    latest.paymentStatus === "unpaid" &&
+    latest.discount === 0 &&
+    rows.length === 1
+  ) {
+    const disc = round2(latest.subtotal * 0.2);
+    if (disc > 0) {
+      await db
+        .update(schema.orders)
+        .set({ discount: disc, total: round2(latest.subtotal - disc) })
+        .where(eq(schema.orders.id, latest.id));
+    }
+  }
+  return stamps;
 }
 
 // --- Actions -----------------------------------------------------------------
@@ -842,6 +961,9 @@ export const Actions = {
             })
             .returning();
           cust = created;
+        }
+        if (cust && !verified && args.source === "self") {
+          await ensureVerifyCode(ctx, cust);
         }
         if (cust) {
           if (verified) {
@@ -1633,6 +1755,8 @@ export const Actions = {
     request: z.object({}),
     response: z.object({
       settings: z.object({ stampsNeeded: z.number(), rewardText: z.string() }),
+      smsConfigured: z.boolean(),
+      smsCostPerMessage: z.number(),
       customers: z.array(
         z.object({
           id: z.number(),
@@ -1643,6 +1767,7 @@ export const Actions = {
           rewardsRedeemed: z.number(),
           rewardReady: z.boolean(),
           phoneVerified: z.boolean(),
+          verifyCode: z.string(),
           points: z.number(),
           ordersCount: z.number(),
           totalSpent: z.number(),
@@ -1670,6 +1795,8 @@ export const Actions = {
       const settings = await loyaltySettingsRow(ctx);
       return {
         settings: { stampsNeeded: settings.stampsNeeded, rewardText: settings.rewardText },
+        smsConfigured: smsConfigured(ctx),
+        smsCostPerMessage: Number(ctx.env?.SMS_COST_PER_MESSAGE ?? 0.3) || 0.3,
         customers: custs.map((c) => {
           const mine = withLines.filter((o) => o.customerPhone === c.phone);
           const totalSpent = round2(mine.reduce((sum, o) => sum + o.total, 0));
@@ -1682,6 +1809,13 @@ export const Actions = {
             rewardsRedeemed: c.loyaltyRewards,
             rewardReady: c.loyaltyStamps >= settings.stampsNeeded,
             phoneVerified: c.phoneVerified === 1,
+            verifyCode:
+              c.phoneVerified === 1 ||
+              !c.verifyCodePlain ||
+              !c.verifyExpiresAt ||
+              c.verifyExpiresAt.getTime() < Date.now()
+                ? ""
+                : c.verifyCodePlain,
             points: Math.floor(totalSpent / 10),
             ordersCount: mine.length,
             totalSpent,
@@ -1806,7 +1940,7 @@ export const Actions = {
 
   requestPhoneVerification: defineAction({
     description:
-      "Starts phone verification for the loyalty card: generates a 4-digit code (10-minute expiry, 60-second resend cooldown) and sends it by SMS when a provider is configured via Worker secrets. Reports honestly when no provider is configured instead of claiming a message was sent.",
+      "Starts free phone verification for the loyalty card: generates a 4-digit code (30-minute expiry) that appears to the cashier in the loyalty list; the cashier tells it to the customer, who types it in the menu. No SMS is sent.",
     request: z.object({
       phone: z.string().trim().max(20),
       name: z.string().trim().max(60).default(""),
@@ -1832,32 +1966,22 @@ export const Actions = {
       }
       if (!cust) throw new Error("تعذّر تسجيل الرقم");
       if (cust.phoneVerified === 1) {
-        return { alreadyVerified: true, sent: false, providerConfigured: !!ctx.env?.SMS_PROVIDER_URL, message: "رقمك متفعّل بالفعل ✓" };
+        return { alreadyVerified: true, sent: false, providerConfigured: false, message: "رقمك متفعّل بالفعل ✓" };
       }
-      const now = Date.now();
-      if (cust.verifyLastSentAt && now - cust.verifyLastSentAt.getTime() < 60_000) {
-        throw new Error("استنى دقيقة قبل ما تطلب كود جديد");
-      }
-      const code = String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
       await db
         .update(schema.customers)
         .set({
           name: args.name || cust.name,
           optInOffers: args.optInOffers ? 1 : cust.optInOffers,
-          verifyCodeHash: await hashCode(phone, code),
-          verifyExpiresAt: new Date(now + 10 * 60_000),
-          verifyAttempts: 0,
-          verifyLastSentAt: new Date(now),
         })
         .where(eq(schema.customers.id, cust.id));
-      const sent = await sendSms(ctx, phone, `كود تفعيل كارت العرّاب: ${code} — صالح ١٠ دقائق`);
+      await ensureVerifyCode(ctx, cust);
+      ctx.invalidateQueries();
       return {
         alreadyVerified: false,
-        sent,
-        providerConfigured: !!ctx.env?.SMS_PROVIDER_URL,
-        message: sent
-          ? "بعتنا كود من ٤ أرقام في رسالة SMS — اكتبه هنا"
-          : "خدمة رسائل التحقق لسه مش مربوطة، فالكود ما اتبعتش. كمّل طلبك عادي، وفعّل رقمك من الكاشير عند الاستلام عشان العلامات والخصم يشتغلوا.",
+        sent: false,
+        providerConfigured: false,
+        message: "الكود ظهر عند الكاشير — اطلبه منه واكتبه هنا قبل إرسال الطلب",
       };
     },
   }),
@@ -1889,11 +2013,12 @@ export const Actions = {
       }
       await db
         .update(schema.customers)
-        .set({ phoneVerified: 1, verifyCodeHash: "", verifyAttempts: 0 })
+        .set({ phoneVerified: 1, verifyCodeHash: "", verifyCodePlain: "", verifyAttempts: 0 })
         .where(eq(schema.customers.id, cust.id));
+      const stamps = await creditLatestOrderOnVerify(ctx, cust);
       await audit(ctx, cust.name || phone, "تفعيل رقم لويالتي", phone);
       ctx.invalidateQueries();
-      return { ok: true as const, loyalty: loyaltyView(cust.loyaltyStamps, await loyaltySettingsRow(ctx), true) };
+      return { ok: true as const, loyalty: loyaltyView(stamps, await loyaltySettingsRow(ctx), true) };
     },
   }),
 
@@ -1912,11 +2037,66 @@ export const Actions = {
       if (!cust) throw new Error("العميل غير موجود");
       await db
         .update(schema.customers)
-        .set({ phoneVerified: args.verified ? 1 : 0, verifyCodeHash: "" })
+        .set({ phoneVerified: args.verified ? 1 : 0, verifyCodeHash: "", verifyCodePlain: "" })
         .where(eq(schema.customers.id, cust.id));
+      if (args.verified) await creditLatestOrderOnVerify(ctx, cust);
       await audit(ctx, args.actor, args.verified ? "تفعيل رقم يدوي" : "إلغاء تفعيل رقم", `${cust.name || cust.phone} · ${cust.phone}`);
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  sendBulkSms: defineAction({
+    description:
+      "Sends one SMS text via the configured paid SMS provider (Worker secrets SMS_PROVIDER_URL / SMS_API_KEY / SMS_SENDER) to selected loyalty customers who opted in to offers. Returns sent/failed counts and the estimated cost (SMS_COST_PER_MESSAGE, default 0.30 EGP per segment).",
+    request: z.object({
+      customerIds: z.array(z.number().int().positive()).min(1).max(500),
+      text: z.string().trim().min(1).max(1000),
+      actor: z.string().max(60).default(""),
+    }),
+    response: z.object({
+      sent: z.number(),
+      failed: z.number(),
+      segments: z.number(),
+      costEstimate: z.number(),
+    }),
+    async handler(ctx, args) {
+      if (!smsConfigured(ctx)) {
+        throw new Error(
+          "خدمة SMS المدفوعة لسه مش مربوطة — سجّل عند مزود رسايل وحط رابط الإرسال والمفتاح في إعدادات السيرفر، أو استخدم الإرسال المجاني من جهازك",
+        );
+      }
+      const db = ctx.db<typeof schema>();
+      const custs = await db.select().from(schema.customers);
+      const targets = custs.filter(
+        (c) => args.customerIds.includes(c.id) && c.optInOffers === 1 && /^01[0-9]{9}$/.test(c.phone),
+      );
+      if (targets.length === 0) throw new Error("مفيش عملاء موافقين على العروض في المحددين");
+      const unicode = /[^\x00-\x7F]/.test(args.text);
+      const segments = Math.max(
+        1,
+        Math.ceil(args.text.length / (unicode ? (args.text.length <= 70 ? 70 : 67) : args.text.length <= 160 ? 160 : 153)),
+      );
+      const per = Number(ctx.env?.SMS_COST_PER_MESSAGE ?? 0.3) || 0.3;
+      let sent = 0;
+      let failed = 0;
+      for (const c of targets) {
+        try {
+          await sendSms(ctx, c.phone, args.text);
+          sent++;
+        } catch {
+          failed++;
+        }
+      }
+      const costEstimate = round2(sent * segments * per);
+      await audit(
+        ctx,
+        args.actor,
+        "إرسال SMS جماعي",
+        `${sent} رسالة · ${segments} جزء · تكلفة تقديرية ${costEstimate} جنيه${failed ? ` · فشل ${failed}` : ""}`,
+      );
+      ctx.invalidateQueries();
+      return { sent, failed, segments, costEstimate };
     },
   }),
 

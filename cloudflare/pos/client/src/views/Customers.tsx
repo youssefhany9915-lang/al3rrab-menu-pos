@@ -22,7 +22,7 @@ const digits = (s: string) =>
  *  stamps, manual phone verification, manager settings. */
 export function Customers({ actor = "", managerPin = "" }: { actor?: string; managerPin?: string }) {
   const queryClient = useQueryClient();
-  const q = useQuery({ queryKey: ["customers"], queryFn: () => api.listCustomers({}) });
+  const q = useQuery({ queryKey: ["customers"], queryFn: () => api.listCustomers({}), refetchInterval: 5000 });
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState("أهلًا بيك في العرّاب ☕ عندنا عرض خاص ليك النهاردة، تعالى جرّبه!");
@@ -53,6 +53,21 @@ export function Customers({ actor = "", managerPin = "" }: { actor?: string; man
   const setVerified = useMutation({
     mutationFn: async (a: { id: number; verified: boolean }) => await api.setCustomerVerified({ ...a, actor }),
     onSuccess: invalidate, onError: onErr,
+  });
+  const bulkSms = useMutation({
+    mutationFn: async () =>
+      await api.sendBulkSms({
+        customerIds: selectedCustomers.map((c) => c.id),
+        text: msg.trim(),
+        actor,
+      }),
+    onSuccess: (r) => {
+      setNotice(
+        `اتبعتت ${r.sent} رسالة ✓ التكلفة التقديرية ${r.costEstimate} جنيه${r.failed ? ` · فشل ${r.failed}` : ""}`,
+      );
+      invalidate();
+    },
+    onError: onErr,
   });
   const saveSettings = useMutation({
     mutationFn: async () =>
@@ -100,7 +115,7 @@ export function Customers({ actor = "", managerPin = "" }: { actor?: string; man
     <Card>
       <SectionTitle ar="كارت اللويالتي والعملاء" />
       <p className="mb-3 text-base text-[var(--dim)]">
-        كل طلب برقم تلفون متفعّل = علامة. <strong className="num">{settings.stampsNeeded}</strong> علامات ={" "}
+        كل طلب برقم تلفون متفعّل = علامة. كود تفعيل العميل الجديد بيظهر هنا جنب رقمه — قوله للعميل يدخله في المنيو. <strong className="num">{settings.stampsNeeded}</strong> علامات ={" "}
         {settings.rewardText}. وأول طلب من المنيو برقم متفعّل عليه خصم ٢٠٪ تلقائيًا.
       </p>
       {notice && <div className="mb-3"><Notice text={notice} tone="success" /></div>}
@@ -143,6 +158,11 @@ export function Customers({ actor = "", managerPin = "" }: { actor?: string; man
                   <span className="num rounded-full border border-[var(--accent)] px-3 py-1 font-bold text-[var(--accent)]">
                     ☕ {c.stamps} / {settings.stampsNeeded}
                   </span>
+                  {c.verifyCode && (
+                    <span className="rounded-full bg-[#f5c542] px-3 py-1 text-lg font-black text-black">
+                      كود التفعيل: <span className="num">{c.verifyCode}</span> — قوله للعميل
+                    </span>
+                  )}
                   {c.rewardReady && (
                     <span className="rounded-full bg-[var(--accent)] px-3 py-1 font-bold text-[var(--on-accent)]">
                       {settings.rewardText} 🎉
@@ -216,15 +236,58 @@ export function Customers({ actor = "", managerPin = "" }: { actor?: string; man
               <textarea aria-label="نص الرسالة" className={inputCls} rows={3} value={msg}
                 onChange={(e) => setMsg(e.target.value)} />
             </Field>
-            <p className="mt-2 text-base text-[var(--dim)]">
-              الزرار بيفتح تطبيق الرسايل العادية على جهازك بالأرقام والنص جاهزين، وإنت تدوس إرسال بنفسك —
-              مفيش إرسال تلقائي. لو المحددين كتير، بعض الأجهزة وشركات الاتصالات بتقص القائمة، فالأأمن تبعت
-              على دفعات حوالي ٢٠ رقم.
+            {(() => {
+              const unicode = /[^\x00-\x7F]/.test(msg);
+              const segments = Math.max(
+                1,
+                Math.ceil(msg.length / (unicode ? (msg.length <= 70 ? 70 : 67) : msg.length <= 160 ? 160 : 153)),
+              );
+              const per = q.data?.smsCostPerMessage ?? 0.3;
+              const cost = Math.round(selectedCustomers.length * segments * per * 100) / 100;
+              const configured = !!q.data?.smsConfigured;
+              return (
+                <>
+                  <p className="mt-2 text-base text-[var(--dim)]">
+                    المحددين: <strong className="num">{selectedCustomers.length}</strong> عميل · الرسالة{" "}
+                    <strong className="num">{segments}</strong> جزء · التكلفة التقديرية عبر الخدمة المدفوعة:{" "}
+                    <strong className="num">{cost}</strong> جنيه (
+                    <span className="num">{per}</span> جنيه للجزء)
+                  </p>
+                  {!configured && (
+                    <p className="mt-1 text-base font-bold text-[var(--danger)]">
+                      خدمة SMS المدفوعة لسه مش مربوطة — أول ما يتحط مفتاح المزود في إعدادات السيرفر الزرار هيشتغل.
+                      لحد وقتها استخدم الإرسال المجاني من جهازك تحت.
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    className={`${btnGold} mt-3 w-full`}
+                    disabled={!configured || bulkSms.isPending || selectedCustomers.length === 0 || !msg.trim()}
+                    onClick={() => {
+                      setError("");
+                      if (
+                        window.confirm(
+                          `هتبعت رسالة لـ${selectedCustomers.length} عميل بتكلفة تقديرية ${cost} جنيه. متأكد؟`,
+                        )
+                      )
+                        bulkSms.mutate();
+                    }}
+                  >
+                    {bulkSms.isPending
+                      ? "جارٍ الإرسال…"
+                      : `ابعت جماعي عبر خدمة SMS (مدفوع) لـ${selectedCustomers.length} عميل`}
+                  </button>
+                </>
+              );
+            })()}
+            <p className="mt-3 text-base text-[var(--dim)]">
+              البديل المجاني: الزرار اللي تحت بيفتح تطبيق الرسايل العادية على جهازك بالأرقام والنص جاهزين،
+              وإنت تدوس إرسال بنفسك. لو المحددين كتير، الأأمن تبعت على دفعات حوالي ٢٠ رقم.
             </p>
-            <a className={`${btnGold} mt-3 w-full ${selectedCustomers.length === 0 || !msg.trim() ? "pointer-events-none opacity-50" : ""}`}
+            <a className={`${btnGhost} mt-2 w-full text-center ${selectedCustomers.length === 0 || !msg.trim() ? "pointer-events-none opacity-50" : ""}`}
               href={smsLink(selectedCustomers.map((c) => c.phone), msg)}
               aria-disabled={selectedCustomers.length === 0 || !msg.trim()}>
-              ابعت SMS لـ<span className="num">{selectedCustomers.length}</span> عميل محدد
+              ابعت مجانًا من جهازي لـ<span className="num">{selectedCustomers.length}</span> عميل محدد
             </a>
           </div>
         </>

@@ -153,6 +153,9 @@ export const customers = sqliteTable("customers", {
   // Phone ownership check: stamps/discount only count once verified.
   phoneVerified: integer("phone_verified").notNull().default(0),
   verifyCodeHash: text("verify_code_hash").notNull().default(""),
+  // Plain code shown to the cashier (free verification: cashier tells the
+  // customer the code at the counter). Cleared once verified/expired use.
+  verifyCodePlain: text("verify_code_plain").notNull().default(""),
   verifyExpiresAt: integer("verify_expires_at", { mode: "timestamp_ms" }),
   verifyAttempts: integer("verify_attempts").notNull().default(0),
   verifyLastSentAt: integer("verify_last_sent_at", { mode: "timestamp_ms" }),

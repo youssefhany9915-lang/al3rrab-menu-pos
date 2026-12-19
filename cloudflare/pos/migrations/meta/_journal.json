@@ -120,6 +120,13 @@
       "when": 1797701000000,
       "tag": "0017_loyalty_card",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797702000000,
+      "tag": "0018_verify_code_for_cashier",
+      "breakpoints": true
     }
   ]
 }

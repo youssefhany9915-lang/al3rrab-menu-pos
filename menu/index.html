@@ -308,6 +308,16 @@ html,body{width:100%;max-width:100%;overflow-x:clip}
 .chips{max-width:100%}
 .chips span{max-width:100%;overflow-wrap:anywhere}
 .order-btn,.ghost-btn{max-width:100%;white-space:normal}
+
+.loy-row{display:flex;gap:8px;align-items:stretch;margin:8px 0;width:100%;box-sizing:border-box}
+.loy-row input{flex:1 1 auto;min-width:0;width:auto;height:48px;padding:0 12px;border-radius:12px;box-sizing:border-box;font-size:16px}
+.loy-btn{flex:0 0 auto;width:auto!important;min-height:48px;height:48px;margin:0!important;padding:0 16px;white-space:nowrap;font-size:15px}
+.loy-hint{text-align:center;font-size:13px;opacity:.85;margin:2px 0 4px;line-height:1.5}
+#codeRow{display:none}
+#codeRow.show{display:flex}
+#verifyMsg{text-align:center;font-size:13px;margin:4px 0;line-height:1.5}
+.loy-opt{display:flex;gap:8px;align-items:center;justify-content:center;font-size:14px;margin:8px 0}
+.loy-opt input{width:20px;height:20px;flex:0 0 auto}
 </style>
 </head>
 <body>
@@ -691,14 +701,14 @@ function renderCart(){
   cSheet.innerHTML = '<div class="grab"></div><div class="sheet-bd">' +
     '<h3>طلبك</h3><div class="en-name">YOUR ORDER</div>' + rows +
     '<div class="cart-total"><span>الإجمالي · Total</span><span>' + arNum(cartTotal()) + ' جنيه</span></div>' +
-     '<input id="custName" placeholder="الاسم" style="width:100%;padding:12px;border-radius:12px;margin:8px 0">' +
-     '<input id="custPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="رقم التلفون — كارت اللويالتي" value="' + (function(){try{return localStorage.getItem('al3rrab_phone')||''}catch(e){return ''}})() + '" style="width:100%;padding:12px;border-radius:12px;margin:8px 0;text-align:center" dir="ltr">' +
-     '<div style="text-align:center;font-size:14px;opacity:.85;margin:2px 0 8px">٥ أكواب والسادس مجاناً · أول طلب برقم متفعّل خصم ٢٠٪</div>' +
-     '<div style="display:flex;gap:8px;margin:8px 0"><button class="ghost-btn" id="sendCodeBtn" style="flex:1;margin-top:0">ابعت كود التحقق SMS</button>' +
-     '<input id="verifyCode" inputmode="numeric" maxlength="4" placeholder="الكود" style="width:90px;padding:12px;border-radius:12px;text-align:center" dir="ltr">' +
-     '<button class="ghost-btn" id="verifyBtn" style="margin-top:0">تأكيد</button></div>' +
-     '<div id="verifyMsg" style="text-align:center;font-size:14px;margin:4px 0"></div>' +
-     '<label style="display:flex;gap:8px;align-items:center;justify-content:center;font-size:14px;margin:8px 0"><input type="checkbox" id="custOptIn" style="width:20px;height:20px"> موافق توصلني عروض العرّاب برسائل SMS</label>' +
+     '<input id="custName" placeholder="الاسم" style="width:100%;height:48px;padding:0 12px;border-radius:12px;margin:8px 0;box-sizing:border-box;font-size:16px">' +
+     '<div class="loy-row"><input id="custPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="رقم التلفون — اللويالتي" value="' + (function(){try{return localStorage.getItem('al3rrab_phone')||''}catch(e){return ''}})() + '" style="text-align:center" dir="ltr">' +
+     '<button class="ghost-btn loy-btn" id="sendCodeBtn">اطلب الكود</button></div>' +
+     '<div class="loy-hint">٥ أكواب والسادس مجاناً · أول طلب خصم ٢٠٪<br>اكتب رقمك ودوس «اطلب الكود»، وخد الكود من الكاشير</div>' +
+     '<div class="loy-row" id="codeRow"><input id="verifyCode" inputmode="numeric" maxlength="4" placeholder="كود التحقق" style="text-align:center" dir="ltr">' +
+     '<button class="ghost-btn loy-btn" id="verifyBtn">تأكيد</button></div>' +
+     '<div id="verifyMsg"></div>' +
+     '<label class="loy-opt"><input type="checkbox" id="custOptIn"> موافق توصلني عروض العرّاب SMS</label>' +
     '<button class="order-btn" id="sendBtn">إرسال الطلب · Send Order</button>' +
     '<button class="order-btn" id="keepBtn">واصِل تصفّح القائمة</button>' +
     '<button class="ghost-btn" id="clearBtn">مسح الطلب بالكامل</button></div>';
@@ -817,7 +827,7 @@ function osLoyaltyRender(loy,discount,total){
   cups+='<div class="'+cls+'">'+osCupSvg()+(i<filled?'<span class="os-stamp">✓</span>':'')+'</div>';
  }
  cups+='<div class="os-cup free'+(loy.rewardReady?' ready':'')+'">'+osCupSvg()+'<div class="free-tag">FREE</div></div>';
- var prog=!loy.verified?'رقمك لسه مش متفعّل — فعّله من الكاشير عند الاستلام عشان العلامات تشتغل'
+ var prog=!loy.verified?'رقمك لسه مش متفعّل — خد كود التفعيل من الكاشير وادخله في طلبك الجاي عشان العلامات تشتغل'
   :loy.rewardReady?'الكارت كمل! '+loy.rewardText+' — اطلبه من الكاونتر'
   :'علاماتك '+loy.stamps+' من '+need+' — باقي '+(need-loy.stamps)+' على '+(loy.rewardText||'المكافأة');
  box.innerHTML='<h3 dir="ltr">Buy '+need+' Cups and get the '+(need+1)+' free</h3><div class="os-cups">'+cups+'</div>'
@@ -908,6 +918,7 @@ document.addEventListener('click',async function(e){
   var msg=document.getElementById('verifyMsg');var phone=custPhoneVal();
   if(!phone){if(msg)msg.textContent='اكتب رقم تلفونك الأول';return}
   try{localStorage.setItem('al3rrab_phone',phone)}catch(err){}
+  if(e.target.id==='sendCodeBtn'){var cr=document.getElementById('codeRow');if(cr)cr.classList.add('show')}
   e.target.disabled=true;
   try{
    if(e.target.id==='sendCodeBtn'){

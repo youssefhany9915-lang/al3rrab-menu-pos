@@ -420,7 +420,7 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-7xl px-3 pt-4 pb-44 md:pb-10">
-        {tab === "pos" && <Pos cashier={cashier} mode={posMode} setMode={setPosMode} />}
+        {tab === "pos" && <Pos cashier={cashier} mode={posMode} setMode={setPosMode} managerPin={isManager ? session.pin : ""} />}
         {tab === "drawer" && showMoney && <Drawer cashier={cashier} manager={isManager} />}
         {tab === "inventory" && <Inventory cashier={cashier} manager={isManager} />}
         {tab === "reports" && isManager && <Reports onGoInventory={() => setTab("inventory")} cashier={cashier} />}

@@ -147,6 +147,36 @@ export const customers = sqliteTable("customers", {
   phone: text("phone").notNull().unique(),
   name: text("name").notNull().default(""),
   optInOffers: integer("opt_in_offers").notNull().default(0),
+  // Loyalty card: one stamp per order placed with this phone number.
+  loyaltyStamps: integer("loyalty_stamps").notNull().default(0),
+  loyaltyRewards: integer("loyalty_rewards").notNull().default(0),
+  // Phone ownership check: stamps/discount only count once verified.
+  phoneVerified: integer("phone_verified").notNull().default(0),
+  verifyCodeHash: text("verify_code_hash").notNull().default(""),
+  verifyExpiresAt: integer("verify_expires_at", { mode: "timestamp_ms" }),
+  verifyAttempts: integer("verify_attempts").notNull().default(0),
+  verifyLastSentAt: integer("verify_last_sent_at", { mode: "timestamp_ms" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Single-row loyalty settings (id = 1), editable by the manager.
+export const loyaltySettings = sqliteTable("loyalty_settings", {
+  id: integer("id").primaryKey(),
+  stampsNeeded: integer("stamps_needed").notNull().default(5),
+  rewardText: text("reward_text").notNull().default("الكوب السادس مجاني"),
+});
+
+// Every stamp change: earn / cancel reversal / redeem / manual edit.
+export const loyaltyEvents = sqliteTable("loyalty_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  customerId: integer("customer_id").notNull(),
+  orderId: integer("order_id"),
+  delta: integer("delta").notNull(),
+  kind: text("kind", { enum: ["earn", "reversal", "redeem", "manual"] }).notNull(),
+  note: text("note").notNull().default(""),
+  actor: text("actor").notNull().default(""),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),

@@ -356,6 +356,81 @@ async function requireManager(ctx: Ctx, pin: string) {
   return row;
 }
 
+// --- Loyalty card ------------------------------------------------------------
+
+/** Canonical Egyptian mobile: 01xxxxxxxxx. Accepts +20 / 0020 / Arabic digits. */
+export function normalizePhone(raw: string): string {
+  let d = (raw || "")
+    .replace(/[٠-٩]/g, (c) => String("٠١٢٣٤٥٦٧٨٩".indexOf(c)))
+    .replace(/[^0-9]/g, "");
+  if (d.startsWith("0020")) d = d.slice(4);
+  else if (d.startsWith("20") && d.length === 12) d = d.slice(2);
+  if (d.length === 10 && d.startsWith("1")) d = `0${d}`;
+  return d;
+}
+
+const loyaltyShape = z.object({
+  stamps: z.number(),
+  stampsNeeded: z.number(),
+  rewardText: z.string(),
+  rewardReady: z.boolean(),
+  verified: z.boolean(),
+});
+
+async function loyaltySettingsRow(ctx: Ctx) {
+  const db = ctx.db<typeof schema>();
+  const [row] = await db.select().from(schema.loyaltySettings).where(eq(schema.loyaltySettings.id, 1));
+  if (row) return row;
+  const [created] = await db
+    .insert(schema.loyaltySettings)
+    .values({ id: 1, stampsNeeded: 5, rewardText: "الكوب السادس مجاني" })
+    .returning();
+  return created ?? { id: 1, stampsNeeded: 5, rewardText: "الكوب السادس مجاني" };
+}
+
+function loyaltyView(
+  stamps: number,
+  settings: { stampsNeeded: number; rewardText: string },
+  verified = true,
+) {
+  return {
+    stamps,
+    stampsNeeded: settings.stampsNeeded,
+    rewardText: settings.rewardText,
+    rewardReady: stamps >= settings.stampsNeeded,
+    verified,
+  };
+}
+
+// --- Phone verification (4-digit SMS code) -----------------------------------
+// Sending needs a paid SMS provider. Configure Worker secrets:
+//   SMS_PROVIDER_URL  - HTTPS endpoint accepting POST JSON {to, text, sender}
+//   SMS_API_KEY       - sent as Authorization: Bearer <key> (optional)
+//   SMS_SENDER        - sender name/number (optional)
+// Without SMS_PROVIDER_URL no message is sent and the API says so plainly;
+// staff can still verify a customer in person from the cashier.
+
+async function hashCode(phone: string, code: string): Promise<string> {
+  const data = new TextEncoder().encode(`al3rrab:${phone}:${code}`);
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sendSms(ctx: Ctx, phone: string, text: string): Promise<boolean> {
+  const url = ctx.env?.SMS_PROVIDER_URL;
+  if (!url) return false;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(ctx.env?.SMS_API_KEY ? { authorization: `Bearer ${ctx.env.SMS_API_KEY}` } : {}),
+    },
+    body: JSON.stringify({ to: phone, text, sender: ctx.env?.SMS_SENDER ?? "AL3RRAB" }),
+  });
+  if (!res.ok) throw new Error("تعذّر إرسال رسالة التحقق — حاول مرة أخرى");
+  return true;
+}
+
 // --- Actions -----------------------------------------------------------------
 
 export const Actions = {
@@ -563,6 +638,8 @@ export const Actions = {
         changeDue: z.number().nullable(),
       }),
       shortages: z.array(z.object({ name: z.string(), unit: z.string(), qty: z.number() })),
+      loyalty: loyaltyShape.nullable(),
+      firstOrderDiscount: z.number(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -604,7 +681,32 @@ export const Actions = {
         });
       }
       subtotal = round2(subtotal);
-      const discount = Math.min(round2(args.discount), subtotal);
+      let discount = Math.min(round2(args.discount), subtotal);
+      // Loyalty card offer: 20% off the first menu order for a verified
+      // phone number that has never ordered before.
+      const orderPhone = normalizePhone(
+        creditCustomer && !args.customerPhone ? creditCustomer.phone : args.customerPhone,
+      );
+      let firstOrderDiscount = 0;
+      if (args.source === "self" && orderPhone.length >= 10) {
+        const [custRow] = await db
+          .select()
+          .from(schema.customers)
+          .where(eq(schema.customers.phone, orderPhone));
+        if (custRow && custRow.phoneVerified === 1) {
+          const prior = await db
+            .select({ id: schema.orders.id })
+            .from(schema.orders)
+            .where(
+              and(eq(schema.orders.customerPhone, orderPhone), eq(schema.orders.status, "completed")),
+            )
+            .limit(1);
+          if (prior.length === 0) {
+            firstOrderDiscount = round2(subtotal * 0.2);
+            discount = Math.max(discount, firstOrderDiscount);
+          }
+        }
+      }
       const total = round2(subtotal - discount);
       const paidAmount = args.paymentMethod === "cash" ? args.paidAmount : null;
       const changeDue =
@@ -633,7 +735,7 @@ export const Actions = {
           cashier: args.source === "self" ? "" : args.cashier,
           source: args.source,
           customerName: creditCustomer ? creditCustomer.name : args.customerName,
-          customerPhone: creditCustomer && !args.customerPhone ? creditCustomer.phone : args.customerPhone.replace(/[^0-9+]/g, ""),
+          customerPhone: normalizePhone(creditCustomer && !args.customerPhone ? creditCustomer.phone : args.customerPhone),
           note: args.note,
           paymentStatus: args.source === "self" ? "unpaid" : "paid",
           prepStatus: args.source === "self" ? "new" : "preparing",
@@ -708,33 +810,61 @@ export const Actions = {
           actor: args.cashier,
         });
       }
-      if (args.customerPhone.trim()) {
-        const phone = args.customerPhone.replace(/[^0-9+]/g, "");
+      // Loyalty: every order placed with a phone number earns one stamp.
+      let loyalty: z.infer<typeof loyaltyShape> | null = null;
+      const phone = normalizePhone(
+        creditCustomer && !args.customerPhone ? creditCustomer.phone : args.customerPhone,
+      );
+      if (phone.length >= 10) {
+        const settings = await loyaltySettingsRow(ctx);
         const existing = await db.select().from(schema.customers).where(eq(schema.customers.phone, phone));
-        if (existing[0]) {
+        let cust = existing[0];
+        const verified = cust?.phoneVerified === 1;
+        if (cust) {
+          const stamps = cust.loyaltyStamps + (verified ? 1 : 0);
           await db
             .update(schema.customers)
             .set({
-              name: args.customerName || existing[0].name,
-              optInOffers: args.optInOffers ? 1 : existing[0].optInOffers,
+              name: args.customerName || cust.name,
+              optInOffers: args.optInOffers ? 1 : cust.optInOffers,
+              loyaltyStamps: stamps,
             })
-            .where(eq(schema.customers.id, existing[0].id));
+            .where(eq(schema.customers.id, cust.id));
+          cust = { ...cust, loyaltyStamps: stamps };
         } else {
-          await db.insert(schema.customers).values({
-            phone,
-            name: args.customerName,
-            optInOffers: args.optInOffers ? 1 : 0,
-          });
+          const [created] = await db
+            .insert(schema.customers)
+            .values({
+              phone,
+              name: creditCustomer ? creditCustomer.name : args.customerName,
+              optInOffers: args.optInOffers ? 1 : 0,
+              loyaltyStamps: 0,
+            })
+            .returning();
+          cust = created;
+        }
+        if (cust) {
+          if (verified) {
+            await db.insert(schema.loyaltyEvents).values({
+              customerId: cust.id,
+              orderId: order.id,
+              delta: 1,
+              kind: "earn",
+              note: `طلب #${number}`,
+              actor: args.source === "self" ? "عميل" : args.cashier,
+            });
+          }
+          loyalty = loyaltyView(cust.loyaltyStamps, settings, verified);
         }
       }
       await audit(
         ctx,
         args.source === "self" ? args.customerName || "عميل" : args.cashier,
         args.source === "self" ? "طلب عميل" : "بيع",
-        `طلب #${number} · ${total} جنيه${creditCustomer ? ` · آجل على ${creditCustomer.name}` : ""}${discount > 0 ? ` · خصم ${discount} جنيه${args.discountPct > 0 ? ` (${args.discountPct}%)` : ""}` : ""}`,
+        `طلب #${number} · ${total} جنيه${creditCustomer ? ` · آجل على ${creditCustomer.name}` : ""}${discount > 0 ? ` · خصم ${discount} جنيه${firstOrderDiscount > 0 ? " (أول طلب ٢٠٪)" : args.discountPct > 0 ? ` (${args.discountPct}%)` : ""}` : ""}`,
       );
       ctx.invalidateQueries();
-      return { order: { id: order.id, number, total, changeDue }, shortages };
+      return { order: { id: order.id, number, total, changeDue }, shortages, loyalty, firstOrderDiscount };
     },
   }),
 
@@ -878,6 +1008,36 @@ export const Actions = {
           actor: args.actor,
         });
       }
+      // Loyalty stamp follows the invoice: cancel removes it, restore re-adds.
+      if (order.customerPhone) {
+        const events = await db
+          .select()
+          .from(schema.loyaltyEvents)
+          .where(eq(schema.loyaltyEvents.orderId, order.id));
+        const net = events.reduce((sum, e) => sum + e.delta, 0);
+        const want = args.status === "cancelled" ? 0 : 1;
+        if (net !== want && events[0]) {
+          const delta = want - net;
+          const [cust] = await db
+            .select()
+            .from(schema.customers)
+            .where(eq(schema.customers.id, events[0].customerId));
+          if (cust) {
+            await db
+              .update(schema.customers)
+              .set({ loyaltyStamps: Math.max(0, cust.loyaltyStamps + delta) })
+              .where(eq(schema.customers.id, cust.id));
+            await db.insert(schema.loyaltyEvents).values({
+              customerId: cust.id,
+              orderId: order.id,
+              delta,
+              kind: "reversal",
+              note: args.status === "cancelled" ? `إلغاء طلب #${order.number}` : `استعادة طلب #${order.number}`,
+              actor: args.actor,
+            });
+          }
+        }
+      }
       await audit(
         ctx,
         args.actor,
@@ -917,6 +1077,9 @@ export const Actions = {
     response: z.object({
       number: z.number(),
       prepStatus: z.enum(["new", "preparing", "ready", "done", "cancelled"]),
+      loyalty: loyaltyShape.nullable(),
+      total: z.number(),
+      discount: z.number(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -930,7 +1093,15 @@ export const Actions = {
         order.status === "cancelled"
           ? "cancelled"
           : (order.prepStatus as "new" | "preparing" | "ready" | "done");
-      return { number: order.number, prepStatus };
+      let loyalty: z.infer<typeof loyaltyShape> | null = null;
+      if (order.customerPhone) {
+        const [cust] = await db
+          .select()
+          .from(schema.customers)
+          .where(eq(schema.customers.phone, order.customerPhone));
+        if (cust) loyalty = loyaltyView(cust.loyaltyStamps, await loyaltySettingsRow(ctx), cust.phoneVerified === 1);
+      }
+      return { number: order.number, prepStatus, loyalty, total: order.total, discount: order.discount };
     },
   }),
 
@@ -1458,15 +1629,20 @@ export const Actions = {
 
   listCustomers: defineAction({
     description:
-      "Lists saved customers with loyalty points (1 point per 10 EGP paid), order count, total spent, offers opt-in, and recent order history.",
+      "Lists loyalty-card customers by phone with stamps, reward progress, order count, total spent, offers opt-in, and recent history, plus the loyalty settings.",
     request: z.object({}),
     response: z.object({
+      settings: z.object({ stampsNeeded: z.number(), rewardText: z.string() }),
       customers: z.array(
         z.object({
           id: z.number(),
           phone: z.string(),
           name: z.string(),
           optInOffers: z.boolean(),
+          stamps: z.number(),
+          rewardsRedeemed: z.number(),
+          rewardReady: z.boolean(),
+          phoneVerified: z.boolean(),
           points: z.number(),
           ordersCount: z.number(),
           totalSpent: z.number(),
@@ -1491,7 +1667,9 @@ export const Actions = {
         .where(and(eq(schema.orders.status, "completed"), eq(schema.orders.paymentStatus, "paid")))
         .orderBy(desc(schema.orders.id));
       const withLines = await ordersWithLines(ctx, paid);
+      const settings = await loyaltySettingsRow(ctx);
       return {
+        settings: { stampsNeeded: settings.stampsNeeded, rewardText: settings.rewardText },
         customers: custs.map((c) => {
           const mine = withLines.filter((o) => o.customerPhone === c.phone);
           const totalSpent = round2(mine.reduce((sum, o) => sum + o.total, 0));
@@ -1500,6 +1678,10 @@ export const Actions = {
             phone: c.phone,
             name: c.name,
             optInOffers: c.optInOffers === 1,
+            stamps: c.loyaltyStamps,
+            rewardsRedeemed: c.loyaltyRewards,
+            rewardReady: c.loyaltyStamps >= settings.stampsNeeded,
+            phoneVerified: c.phoneVerified === 1,
             points: Math.floor(totalSpent / 10),
             ordersCount: mine.length,
             totalSpent,
@@ -1526,6 +1708,213 @@ export const Actions = {
         .update(schema.customers)
         .set({ optInOffers: args.optIn ? 1 : 0 })
         .where(eq(schema.customers.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  updateLoyaltySettings: defineAction({
+    description:
+      "Manager-only: sets how many stamps complete the loyalty card and what the reward is (default 5 stamps = the 6th cup free).",
+    request: z.object({
+      stampsNeeded: z.number().int().min(2).max(50),
+      rewardText: z.string().trim().min(2).max(80),
+      actor: z.string().max(60).default(""),
+      managerPin: z.string().max(10).default(""),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      await requireManager(ctx, args.managerPin);
+      const db = ctx.db<typeof schema>();
+      await loyaltySettingsRow(ctx);
+      await db
+        .update(schema.loyaltySettings)
+        .set({ stampsNeeded: args.stampsNeeded, rewardText: args.rewardText })
+        .where(eq(schema.loyaltySettings.id, 1));
+      await audit(ctx, args.actor, "إعدادات اللويالتي", `${args.stampsNeeded} علامات = ${args.rewardText}`);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  adjustLoyaltyStamps: defineAction({
+    description:
+      "Sets a customer's loyalty stamps to an exact number (correction or reset to zero). Logged in the audit trail.",
+    request: z.object({
+      id: z.number().int().positive(),
+      stamps: z.number().int().min(0).max(999),
+      actor: z.string().max(60).default(""),
+    }),
+    response: z.object({ ok: z.literal(true), stamps: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [cust] = await db.select().from(schema.customers).where(eq(schema.customers.id, args.id));
+      if (!cust) throw new Error("العميل غير موجود");
+      const delta = args.stamps - cust.loyaltyStamps;
+      await db
+        .update(schema.customers)
+        .set({ loyaltyStamps: args.stamps })
+        .where(eq(schema.customers.id, cust.id));
+      if (delta !== 0) {
+        await db.insert(schema.loyaltyEvents).values({
+          customerId: cust.id,
+          delta,
+          kind: "manual",
+          note: `تعديل يدوي: ${cust.loyaltyStamps} ← ${args.stamps}`,
+          actor: args.actor,
+        });
+      }
+      await audit(ctx, args.actor, "تعديل علامات لويالتي", `${cust.name || cust.phone}: ${cust.loyaltyStamps} ← ${args.stamps}`);
+      ctx.invalidateQueries();
+      return { ok: true as const, stamps: args.stamps };
+    },
+  }),
+
+  redeemLoyaltyReward: defineAction({
+    description:
+      "Redeems a completed loyalty card: subtracts the needed stamps (keeping any extra), counts the reward, and logs it.",
+    request: z.object({
+      id: z.number().int().positive(),
+      actor: z.string().max(60).default(""),
+    }),
+    response: z.object({ ok: z.literal(true), stamps: z.number(), rewardText: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const settings = await loyaltySettingsRow(ctx);
+      const [cust] = await db.select().from(schema.customers).where(eq(schema.customers.id, args.id));
+      if (!cust) throw new Error("العميل غير موجود");
+      if (cust.loyaltyStamps < settings.stampsNeeded) {
+        throw new Error(`الكارت لسه ما كملش: ${cust.loyaltyStamps} من ${settings.stampsNeeded} علامات`);
+      }
+      const stamps = cust.loyaltyStamps - settings.stampsNeeded;
+      await db
+        .update(schema.customers)
+        .set({ loyaltyStamps: stamps, loyaltyRewards: cust.loyaltyRewards + 1 })
+        .where(eq(schema.customers.id, cust.id));
+      await db.insert(schema.loyaltyEvents).values({
+        customerId: cust.id,
+        delta: -settings.stampsNeeded,
+        kind: "redeem",
+        note: `صرف مكافأة: ${settings.rewardText}`,
+        actor: args.actor,
+      });
+      await audit(ctx, args.actor, "صرف مكافأة لويالتي", `${cust.name || cust.phone} · ${settings.rewardText} · باقي ${stamps} علامة`);
+      ctx.invalidateQueries();
+      return { ok: true as const, stamps, rewardText: settings.rewardText };
+    },
+  }),
+
+  requestPhoneVerification: defineAction({
+    description:
+      "Starts phone verification for the loyalty card: generates a 4-digit code (10-minute expiry, 60-second resend cooldown) and sends it by SMS when a provider is configured via Worker secrets. Reports honestly when no provider is configured instead of claiming a message was sent.",
+    request: z.object({
+      phone: z.string().trim().max(20),
+      name: z.string().trim().max(60).default(""),
+      optInOffers: z.boolean().default(false),
+    }),
+    response: z.object({
+      alreadyVerified: z.boolean(),
+      sent: z.boolean(),
+      providerConfigured: z.boolean(),
+      message: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const phone = normalizePhone(args.phone);
+      if (!/^01[0-9]{9}$/.test(phone)) throw new Error("اكتب رقم موبايل صحيح من ١١ رقم يبدأ بـ01");
+      let [cust] = await db.select().from(schema.customers).where(eq(schema.customers.phone, phone));
+      if (!cust) {
+        const [created] = await db
+          .insert(schema.customers)
+          .values({ phone, name: args.name, optInOffers: args.optInOffers ? 1 : 0 })
+          .returning();
+        cust = created;
+      }
+      if (!cust) throw new Error("تعذّر تسجيل الرقم");
+      if (cust.phoneVerified === 1) {
+        return { alreadyVerified: true, sent: false, providerConfigured: !!ctx.env?.SMS_PROVIDER_URL, message: "رقمك متفعّل بالفعل ✓" };
+      }
+      const now = Date.now();
+      if (cust.verifyLastSentAt && now - cust.verifyLastSentAt.getTime() < 60_000) {
+        throw new Error("استنى دقيقة قبل ما تطلب كود جديد");
+      }
+      const code = String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
+      await db
+        .update(schema.customers)
+        .set({
+          name: args.name || cust.name,
+          optInOffers: args.optInOffers ? 1 : cust.optInOffers,
+          verifyCodeHash: await hashCode(phone, code),
+          verifyExpiresAt: new Date(now + 10 * 60_000),
+          verifyAttempts: 0,
+          verifyLastSentAt: new Date(now),
+        })
+        .where(eq(schema.customers.id, cust.id));
+      const sent = await sendSms(ctx, phone, `كود تفعيل كارت العرّاب: ${code} — صالح ١٠ دقائق`);
+      return {
+        alreadyVerified: false,
+        sent,
+        providerConfigured: !!ctx.env?.SMS_PROVIDER_URL,
+        message: sent
+          ? "بعتنا كود من ٤ أرقام في رسالة SMS — اكتبه هنا"
+          : "خدمة رسائل التحقق لسه مش مربوطة، فالكود ما اتبعتش. كمّل طلبك عادي، وفعّل رقمك من الكاشير عند الاستلام عشان العلامات والخصم يشتغلوا.",
+      };
+    },
+  }),
+
+  verifyPhoneCode: defineAction({
+    description:
+      "Checks the 4-digit verification code (max 5 attempts, 10-minute expiry) and marks the phone verified so loyalty stamps and the first-order discount activate.",
+    request: z.object({ phone: z.string().trim().max(20), code: z.string().trim().max(10) }),
+    response: z.object({ ok: z.literal(true), loyalty: loyaltyShape }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const phone = normalizePhone(args.phone);
+      const code = args.code.replace(/[٠-٩]/g, (c) => String("٠١٢٣٤٥٦٧٨٩".indexOf(c))).replace(/[^0-9]/g, "");
+      const [cust] = await db.select().from(schema.customers).where(eq(schema.customers.phone, phone));
+      if (!cust) throw new Error("الرقم ده مش مسجل — اطلب كود الأول");
+      if (cust.phoneVerified === 1) {
+        return { ok: true as const, loyalty: loyaltyView(cust.loyaltyStamps, await loyaltySettingsRow(ctx), true) };
+      }
+      if (!cust.verifyCodeHash || !cust.verifyExpiresAt || cust.verifyExpiresAt.getTime() < Date.now()) {
+        throw new Error("الكود انتهت صلاحيته — اطلب كود جديد");
+      }
+      if (cust.verifyAttempts >= 5) throw new Error("محاولات كتير غلط — اطلب كود جديد");
+      if ((await hashCode(phone, code)) !== cust.verifyCodeHash) {
+        await db
+          .update(schema.customers)
+          .set({ verifyAttempts: cust.verifyAttempts + 1 })
+          .where(eq(schema.customers.id, cust.id));
+        throw new Error(`الكود غلط — باقي ${5 - cust.verifyAttempts - 1} محاولات`);
+      }
+      await db
+        .update(schema.customers)
+        .set({ phoneVerified: 1, verifyCodeHash: "", verifyAttempts: 0 })
+        .where(eq(schema.customers.id, cust.id));
+      await audit(ctx, cust.name || phone, "تفعيل رقم لويالتي", phone);
+      ctx.invalidateQueries();
+      return { ok: true as const, loyalty: loyaltyView(cust.loyaltyStamps, await loyaltySettingsRow(ctx), true) };
+    },
+  }),
+
+  setCustomerVerified: defineAction({
+    description:
+      "Staff verifies a customer's phone in person at the counter (free alternative while no SMS provider is connected), or un-verifies it.",
+    request: z.object({
+      id: z.number().int().positive(),
+      verified: z.boolean(),
+      actor: z.string().max(60).default(""),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      const [cust] = await db.select().from(schema.customers).where(eq(schema.customers.id, args.id));
+      if (!cust) throw new Error("العميل غير موجود");
+      await db
+        .update(schema.customers)
+        .set({ phoneVerified: args.verified ? 1 : 0, verifyCodeHash: "" })
+        .where(eq(schema.customers.id, cust.id));
+      await audit(ctx, args.actor, args.verified ? "تفعيل رقم يدوي" : "إلغاء تفعيل رقم", `${cust.name || cust.phone} · ${cust.phone}`);
       ctx.invalidateQueries();
       return { ok: true };
     },

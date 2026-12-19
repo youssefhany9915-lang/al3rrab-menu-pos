@@ -10,7 +10,7 @@ export default {async fetch(req:Request,env:any){
  if(url.pathname==="/actions"&&req.method==="POST"){
   try{const {action,args={}}=await req.json() as any;const a=(Actions as any)[action];if(!a)return json({error:"unknown action"},404);
    const parsed=a.request.parse(args);const db=drizzle(env.DB,{schema});
-   const ctx={db:()=>db,invalidateQueries:()=>{}};
+   const ctx={db:()=>db,invalidateQueries:()=>{},env};
    return json(await a.handler(ctx,parsed));
   }catch(e:any){return json({error:e?.message||"error"},400)}
  }

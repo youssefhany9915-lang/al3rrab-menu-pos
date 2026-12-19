@@ -18,7 +18,6 @@ import {
   type ReceiptData,
 } from "../components";
 import { Performance } from "./Performance";
-import { Customers } from "./Customers";
 import { Payroll } from "./Payroll";
 import { ManagerPinModal, getDiscountThreshold, setDiscountThreshold } from "../security";
 import { Field } from "../components";
@@ -222,7 +221,7 @@ export function Reports({ onGoInventory, cashier = "" }: { onGoInventory: () => 
           {" · "}أنواع الطلبات بتظهر في الفاتورة نفسها ({Object.values(ORDER_TYPE_LABELS).join(" / ")}).
         </p>
         <Performance onGoInventory={onGoInventory} />
-        <Customers />
+        <p className="text-base text-[var(--dim)]">عملاء كارت اللويالتي وعلاماتهم في شاشة «بيع» ← «اللويالتي».</p>
         <Payroll actor={cashier} />
         <Card>
           <SectionTitle ar="نسخة احتياطية يومية" />

@@ -28,19 +28,22 @@ import {
   type HeldSnapshot,
 } from "./HeldCredit";
 import { openCashDrawer } from "../drawer";
+import { Customers } from "./Customers";
 import { ManagerPinModal, getDiscountThreshold } from "../security";
 
 const FIELDS = actionFields<typeof Actions>();
 
-export type PosMode = "till" | "queue" | "display" | "held" | "credit";
+export type PosMode = "till" | "queue" | "display" | "held" | "credit" | "loyalty";
 
 export function Pos({
   cashier,
   mode,
   setMode,
   allowedModes,
+  managerPin = "",
 }: {
   cashier: string;
+  managerPin?: string;
   mode: PosMode;
   setMode: (m: PosMode) => void;
   /** When set, only these screens show. */
@@ -303,6 +306,7 @@ export function Pos({
     { key: "display", label: "شاشة الاستلام", badge: queueCount },
     { key: "held", label: "المعلقة F9", badge: heldCount },
     { key: "credit", label: "الآجل", badge: creditDueCount },
+    { key: "loyalty", label: "اللويالتي" },
   ];
   const modes = allModes.filter((m) => !allowedModes || allowedModes.includes(m.key));
   const modeBar = (
@@ -339,6 +343,13 @@ export function Pos({
           </div>
         )}
         <HeldInvoices actor={cashier} cartBusy={lines.length > 0} onResume={(h) => resume.mutate(h)} />
+      </div>
+    );
+  if (mode === "loyalty")
+    return (
+      <div>
+        {modeBar}
+        <Customers actor={cashier} managerPin={managerPin} />
       </div>
     );
   if (mode === "credit")

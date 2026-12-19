@@ -270,6 +270,29 @@ footer{margin-top:56px; border-top:1px solid var(--line); background:var(--bg2);
   border-radius:999px; padding:12px 24px; font-family:var(--head); font-weight:800; font-size:15px; min-height:50px;
   box-shadow:0 12px 30px rgba(0,0,0,.5); white-space:nowrap}
 #orderPill.show{display:block}
+.os-loyalty{margin-top:26px;background:#f7f5ee;color:#4c4a3a;border-radius:16px;padding:18px 14px 0;overflow:hidden;box-shadow:0 18px 40px rgba(0,0,0,.45);animation:osCardIn .7s cubic-bezier(.2,.9,.3,1.2) both}
+@keyframes osCardIn{from{opacity:0;transform:translateY(26px) rotate(-2deg) scale(.96)}to{opacity:1;transform:none}}
+.os-loyalty h3{font-family:var(--latin);font-size:19px;font-weight:800;margin:0}
+.os-cups{display:flex;justify-content:center;align-items:flex-end;gap:8px;margin:14px 0 6px;flex-wrap:wrap}
+.os-cup{width:44px;text-align:center;position:relative}
+.os-cup svg{width:40px;height:52px;display:block;margin:0 auto}
+.os-cup .cup-body{fill:#e6e0cd;stroke:#7a7663;stroke-width:2}
+.os-cup .cup-lid{fill:#8a8672}
+.os-cup.filled .cup-body{fill:#c9a35f;stroke:#8a6d2f}
+.os-cup.filled .cup-lid{fill:#5d4a1f}
+.os-cup.free .cup-body{fill:#fff;stroke:#7a7663;stroke-dasharray:4 3}
+.os-cup.free.ready .cup-body{fill:#7a9a4d;stroke:#4c6626}
+.os-cup .free-tag{font-family:var(--latin);font-size:12px;font-weight:800;letter-spacing:.18em;color:#7a7663}
+.os-cup.free.ready .free-tag{color:#4c6626}
+.os-stamp{position:absolute;inset:0;display:grid;place-items:center;font-size:30px;font-weight:900;color:#8a2f23;transform:rotate(-14deg);pointer-events:none}
+.os-cup.stamping .os-stamp{animation:osStamp .55s cubic-bezier(.2,1.6,.4,1) both}
+.os-cup.stamping svg{animation:osCupShake .55s ease both}
+@keyframes osStamp{0%{opacity:0;transform:scale(2.6) rotate(6deg)}55%{opacity:1;transform:scale(.92) rotate(-16deg)}75%{transform:scale(1.08) rotate(-13deg)}100%{opacity:1;transform:scale(1) rotate(-14deg)}}
+@keyframes osCupShake{0%,100%{transform:none}55%{transform:translateY(2px) scale(.96)}75%{transform:translateY(-1px)}}
+.os-loyalty .os-disc{font-family:var(--latin);font-weight:700;font-size:15px;margin:4px 0 12px}
+.os-loyalty .os-prog{font-family:var(--head);font-weight:800;font-size:17px;margin:2px 0 12px}
+.os-loyalty .os-foot{background:#8a8672;color:#fff;font-family:var(--latin);font-weight:700;letter-spacing:.06em;margin:0 -14px;padding:9px;font-size:15px}
+@media (prefers-reduced-motion:reduce){.os-loyalty,.os-cup.stamping .os-stamp,.os-cup.stamping svg{animation:none}}
 #orderPill.ready{background:var(--gold2); color:#17220f}
 
 /* mobile sheet overflow fix */
@@ -360,6 +383,7 @@ html,body{width:100%;max-width:100%;overflow-x:clip}
    <div class="os-stage"><div class="os-dot"></div><div class="os-label">بيتحضّر</div></div>
    <div class="os-stage"><div class="os-dot"></div><div class="os-label">جاهز للاستلام</div></div>
   </div>
+  <div class="os-loyalty" id="osLoyalty" style="display:none"></div>
   <div class="os-note" id="osNote"><b>ابقَ في هذه الصفحة، ستتحدّث تلقائياً</b><span>وسننبّهك هنا فور جاهزية طلبك</span></div>
   <button class="os-browse" id="osBrowse">تصفّح القائمة · Browse the Menu</button>
  </div>
@@ -668,6 +692,13 @@ function renderCart(){
     '<h3>طلبك</h3><div class="en-name">YOUR ORDER</div>' + rows +
     '<div class="cart-total"><span>الإجمالي · Total</span><span>' + arNum(cartTotal()) + ' جنيه</span></div>' +
      '<input id="custName" placeholder="الاسم" style="width:100%;padding:12px;border-radius:12px;margin:8px 0">' +
+     '<input id="custPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="رقم التلفون — كارت اللويالتي" value="' + (function(){try{return localStorage.getItem('al3rrab_phone')||''}catch(e){return ''}})() + '" style="width:100%;padding:12px;border-radius:12px;margin:8px 0;text-align:center" dir="ltr">' +
+     '<div style="text-align:center;font-size:14px;opacity:.85;margin:2px 0 8px">٥ أكواب والسادس مجاناً · أول طلب برقم متفعّل خصم ٢٠٪</div>' +
+     '<div style="display:flex;gap:8px;margin:8px 0"><button class="ghost-btn" id="sendCodeBtn" style="flex:1;margin-top:0">ابعت كود التحقق SMS</button>' +
+     '<input id="verifyCode" inputmode="numeric" maxlength="4" placeholder="الكود" style="width:90px;padding:12px;border-radius:12px;text-align:center" dir="ltr">' +
+     '<button class="ghost-btn" id="verifyBtn" style="margin-top:0">تأكيد</button></div>' +
+     '<div id="verifyMsg" style="text-align:center;font-size:14px;margin:4px 0"></div>' +
+     '<label style="display:flex;gap:8px;align-items:center;justify-content:center;font-size:14px;margin:8px 0"><input type="checkbox" id="custOptIn" style="width:20px;height:20px"> موافق توصلني عروض العرّاب برسائل SMS</label>' +
     '<button class="order-btn" id="sendBtn">إرسال الطلب · Send Order</button>' +
     '<button class="order-btn" id="keepBtn">واصِل تصفّح القائمة</button>' +
     '<button class="ghost-btn" id="clearBtn">مسح الطلب بالكامل</button></div>';
@@ -773,7 +804,31 @@ document.addEventListener('keydown', function(e){ if(e.key === 'Escape') closeSh
 </script>
 <script src="config.js"></script><script>
 /* order status: pickup number + live stages from the POS */
-var OS_KEY='al3rrab_order', osOrder=null, osPrev=null, osTimer=null, osFinished=false;
+var OS_KEY='al3rrab_order', osOrder=null, osPrev=null, osTimer=null, osFinished=false, osAnimateStamp=false, osLastStamps=null;
+function osCupSvg(){return '<svg viewBox="0 0 40 52"><path class="cup-lid" d="M6 8 L34 4 L35 12 L5 12 Z"/><path class="cup-body" d="M7 12 L33 12 L30 48 L10 48 Z"/><ellipse cx="20" cy="26" rx="4" ry="6" fill="none" stroke="#7a7663" stroke-width="2"/><rect x="15" y="38" width="10" height="4" rx="2" fill="none" stroke="#7a7663" stroke-width="1.6"/></svg>'}
+function osLoyaltyRender(loy,discount,total){
+ var box=osEl('osLoyalty'); if(!box)return;
+ if(!loy){box.style.display='none';return}
+ var need=loy.stampsNeeded||5, filled=Math.min(loy.stamps||0,need);
+ var animate=osAnimateStamp&&filled>0&&(osLastStamps===null||loy.stamps>osLastStamps);
+ var cups='';
+ for(var i=0;i<need;i++){
+  var cls='os-cup'+(i<filled?' filled':'')+((animate&&i===filled-1)?' stamping':'');
+  cups+='<div class="'+cls+'">'+osCupSvg()+(i<filled?'<span class="os-stamp">✓</span>':'')+'</div>';
+ }
+ cups+='<div class="os-cup free'+(loy.rewardReady?' ready':'')+'">'+osCupSvg()+'<div class="free-tag">FREE</div></div>';
+ var prog=!loy.verified?'رقمك لسه مش متفعّل — فعّله من الكاشير عند الاستلام عشان العلامات تشتغل'
+  :loy.rewardReady?'الكارت كمل! '+loy.rewardText+' — اطلبه من الكاونتر'
+  :'علاماتك '+loy.stamps+' من '+need+' — باقي '+(need-loy.stamps)+' على '+(loy.rewardText||'المكافأة');
+ box.innerHTML='<h3 dir="ltr">Buy '+need+' Cups and get the '+(need+1)+' free</h3><div class="os-cups">'+cups+'</div>'
+  +'<div class="os-prog">'+prog+'</div>'
+  +(discount>0?'<div class="os-prog">خصم أول طلب ٢٠٪ اتطبق: −'+discount+' جنيه · الإجمالي '+total+' جنيه</div>':'')
+  +'<div class="os-disc" dir="ltr">20% discount on your first order</div>'
+  +'<div class="os-foot" dir="ltr">al3rrab.eg</div>';
+ box.style.display='block';
+ if(animate){osAnimateStamp=false}
+ osLastStamps=loy.stamps;
+}
 var OS_TITLES={
  new:['تم تسجيل طلبك','Your order has been received','ابقَ في هذه الصفحة، ستتحدّث تلقائياً','وسننبّهك هنا فور جاهزية طلبك'],
  preparing:['طلبك قيد التحضير','Your order is being prepared','ابقَ في هذه الصفحة، ستتحدّث تلقائياً','وسننبّهك هنا فور جاهزية طلبك'],
@@ -818,7 +873,7 @@ async function osPoll(){
    toast('طلبك جاهز للاستلام ✓ رقم '+j.number);
    document.title='✓ طلبك جاهز للاستلام · AL3RRAB';
   }
-  osPrev=st; osRender(st);
+  osPrev=st; osRender(st); osLoyaltyRender(j.loyalty,j.discount,j.total);
   if(st==='done'||st==='cancelled'){
    osFinished=true; osStop();
    try{localStorage.removeItem(OS_KEY)}catch(e){}
@@ -845,14 +900,36 @@ osEl('orderPill').addEventListener('click',osShow);
   }else if(saved){localStorage.removeItem(OS_KEY)}
  }catch(e){}
 })();
-document.addEventListener('click',async function(e){if(e.target.id!=='sendBtn')return;e.target.disabled=true;e.target.textContent='جارٍ الإرسال…';
+function posBase(){return (window.AL3RRAB_POS_URL||'').replace(/\/$/,'')}
+async function posAction(action,args){var r=await fetch(posBase()+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:action,args:args})});var j=await r.json();if(!r.ok)throw new Error(j.error||'حصلت مشكلة');return j}
+function custPhoneVal(){var el=document.getElementById('custPhone');return el?el.value.trim():''}
+document.addEventListener('click',async function(e){
+ if(e.target.id==='sendCodeBtn'||e.target.id==='verifyBtn'){
+  var msg=document.getElementById('verifyMsg');var phone=custPhoneVal();
+  if(!phone){if(msg)msg.textContent='اكتب رقم تلفونك الأول';return}
+  try{localStorage.setItem('al3rrab_phone',phone)}catch(err){}
+  e.target.disabled=true;
+  try{
+   if(e.target.id==='sendCodeBtn'){
+    var j=await posAction('requestPhoneVerification',{phone:phone,name:(document.getElementById('custName')||{}).value||'',optInOffers:!!(document.getElementById('custOptIn')||{}).checked});
+    if(msg)msg.textContent=j.message;
+   }else{
+    var code=(document.getElementById('verifyCode')||{}).value||'';
+    await posAction('verifyPhoneCode',{phone:phone,code:code});
+    if(msg)msg.textContent='رقمك اتفعّل ✓ العلامات وخصم أول طلب هيشتغلوا';
+    toast('رقمك اتفعّل ✓');
+   }
+  }catch(err){if(msg)msg.textContent=err.message}
+  e.target.disabled=false;return;
+ }
+ if(e.target.id!=='sendBtn')return;e.target.disabled=true;e.target.textContent='جارٍ الإرسال…';
 try{var base=(window.AL3RRAB_POS_URL||'').replace(/\/$/,'');if(!base)throw new Error('رابط الكاشير غير مضبوط في config.js');
 var gm=await (await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'getMenu',args:{}})})).json();
 var byEn={};gm.items.forEach(function(i){byEn[i.nameEn.toLowerCase()]=i.id});byEn['espresso martini (0.0)']=byEn['espresso martini'];
 var lines=cart.map(function(c){var id=byEn[(c.item.en||'').toLowerCase()];if(!id)throw new Error('صنف غير موجود في الكاشير: '+c.item.ar);return{menuItemId:id,qty:c.qty}});
-var r=await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'createOrder',args:{lines:lines,orderType:'takeaway',paymentMethod:'cash',source:'self',customerName:(document.getElementById('custName')||{}).value||''}})});
+var r=await fetch(base+'/actions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'createOrder',args:{lines:lines,orderType:'takeaway',paymentMethod:'cash',source:'self',customerName:(document.getElementById('custName')||{}).value||'',customerPhone:custPhoneVal(),optInOffers:!!(document.getElementById('custOptIn')||{}).checked}})});
 var j=await r.json();if(!r.ok)throw new Error(j.error||'تعذر إرسال الطلب');
-cart=[];updateCartBar();closeSheets();osStart(j.order.id,j.order.number);
+try{if(custPhoneVal())localStorage.setItem('al3rrab_phone',custPhoneVal())}catch(e){} osAnimateStamp=!!(j.loyalty&&j.loyalty.verified); osLastStamps=j.loyalty?j.loyalty.stamps-1:null; cart=[];updateCartBar();closeSheets();osStart(j.order.id,j.order.number); osLoyaltyRender(j.loyalty,j.firstOrderDiscount||0,j.order.total);
 }catch(err){toast('تعذّر إرسال الطلب، حاول مرة أخرى أو اطلب من الكاونتر')}e.target.disabled=false;e.target.textContent='إرسال الطلب · Send Order';});
 </script></body>
 </html>

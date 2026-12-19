@@ -22,7 +22,10 @@ self.addEventListener("push", function (event) {
     lang: "ar",
     tag: data.tag || "al3rrab",
     renotify: true,
-    vibrate: [200, 100, 200],
+    silent: false,
+    requireInteraction: true,
+    timestamp: Date.now(),
+    vibrate: [400, 150, 400, 150, 600],
     data: { url: data.url || "/" },
   };
   event.waitUntil(self.registration.showNotification(title, options));
